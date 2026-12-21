@@ -1,0 +1,215 @@
+// Exercise toolbox scripts without opening BAS or reading the user's clipboard.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function load(name, env, config) {
+  const script = path.join(__dirname, "../scripts/form_" + name + ".js");
+  const install = vm.runInNewContext(fs.readFileSync(script, "utf8"), env, {filename: script});
+  install(config);
+}
+
+// Minimal jQuery-style events and controls for the same selectors the BAS templates emit.
+class Control {
+  constructor(value = "", checked = false) {
+    this.value = this.defaultValue = value;
+    this.checked = this.defaultChecked = checked;
+    this.handlers = {};
+    this.length = 1;
+  }
+  val(value) { return arguments.length ? this.prop("value", value) : this.value; }
+  text() { return this.value; }
+  data(...args) { return this.prop(...args); }
+  prop(key, value) {
+    if (arguments.length === 1) return this[key];
+    this[key] = value;
+    return this;
+  }
+  getAttribute() { return this.value; }
+  setAttribute(key, value) { this[key] = value; }
+  is(selector) { assert.equal(selector, ":checked"); return this.checked; }
+  closest(selector) { assert.equal(selector, "li"); return this; }
+  toggle(visible) { this.visible = visible; }
+  toggleClass(name, on) { this[name] = on; }
+  on(events, callback) {
+    for (const event of events.split(" ")) (this.handlers[event] ??= []).push(callback);
+    return this;
+  }
+  trigger(event, detail) {
+    for (const fn of this.handlers[event] || []) fn.call(this, detail);
+    return this;
+  }
+}
+
+function collection(elements = []) {
+  return {
+    length: elements.length,
+    each(fn) { elements.forEach(el => fn.call(el)); },
+    on(events, fn) { elements.forEach(el => el.on(events, fn)); },
+  };
+}
+
+function openForm(name, storage, isedit) {
+  const root = new Control(), panel = new Control(), error = new Control();
+  const url = new Control(), action = new Control("sha512");
+  const fields = {
+    Url: url, Action: action, Http1: new Control(), Http3: new Control(),
+    AsyncMode: new Control(), WaitAsync: new Control(), RetryDelay_number: new Control("0"),
+    Method: new Control("GET"), BodyMode: new Control("raw"), ContentType: new Control("application/json"),
+    Status: new Control("CURLPRO_STATUS"), ProxyPassword: new Control(), Headers: new Control(),
+  };
+  const radios = ["raw", "pairs", "advanced"].map(value =>
+    fields["CpBody" + value] = new Control(value, value === "raw"));
+  const save = new Control("save"), reset = new Control("reset");
+  const statuses = ["save", "reset", "error"].map(v => new Control(v));
+  const buttons = ["digest", "symmetric", "asymmetric", "kdf", "utilities"].map(v => new Control(v));
+  const variants = {
+    Method: ["GET", "PUT", "POST"], ContentType: ["application/json"],
+    Action: ["sha256", "sha512", "hmac-sha512", "aes-gcm-encrypt", "rsa-generate",
+             "ed25519-sign", "hkdf-sha256", "pbkdf2-sha512", "uuid-v4"],
+  };
+  for (const id in variants) variants[id] = variants[id].map(v => new Control(v));
+  const selectors = {Action: new Control("string"), Method: new Control("string"),
+    Url: new Control("string"), BodyMode: new Control("string"), RetryDelay: new Control("int"),
+    ContentType: new Control("string")};
+  root.find = panel.find = key => {
+    if (key.startsWith("#")) return fields[key.slice(1)] || collection();
+    if (key.startsWith("textarea")) return collection();
+    if (key === 'input[name="CpBodyMode"]') return collection(radios);
+    if (key === 'input[name="CpDefaults"]') return collection([save, reset]);
+    if (key === "[data-cp-paste-error]") return error;
+    if (key === "[data-cp-status]") return collection(statuses);
+    if (key === "[data-cp-operation]") return collection(buttons);
+    const id = key.match(/data-(selector-id|result)="(\w+)"/);
+    if (id) return id[1] === "selector-id" ? selectors[id[2]] : collection(variants[id[2]]);
+    assert.fail("Unexpected selector " + key);
+  };
+  const env = {
+    URL, _GobalModel: {attributes: {isedit}},
+    window: {setTimeout: fn => fn(), localStorage: storage},
+    $(key) {
+      if (key instanceof Control) return key;
+      if (key === "#CpForm" + name) return root;
+      if (key === "#CpDefaults" + name) return panel;
+      assert.fail("Unexpected root " + key);
+    },
+  };
+  const config = {name, checks: ["Http1", "Http3", "AsyncMode", "WaitAsync"],
+    variables: ["Status"], choices: ["Method", "BodyMode", "ContentType"], numbers: {RetryDelay: 60000}};
+  if (name === "Crypt") load("groups", env, name);
+  else load("editor", env, config);
+  load("preferences", env, config);
+  return {fields, save, reset, statuses, error, selectors, buttons, variants};
+}
+
+const data = {};
+const storage = {
+  setItem(k, v) { data[k] = v; },
+  getItem(k) { return data[k] ?? null; },
+  removeItem(k) { delete data[k]; },
+};
+const first = openForm("Request", storage, false);
+const f = first.fields;
+f.Http1.prop("checked", true).trigger("change");
+f.Http3.prop("checked", true).trigger("change");
+assert.equal(f.Http1.checked, false);
+f.WaitAsync.prop("checked", true).trigger("change");
+f.AsyncMode.prop("checked", true).trigger("change");
+assert.equal(f.WaitAsync.checked, false);
+f.CpBodyraw.checked = false;
+f.CpBodypairs.prop("checked", true).trigger("change");
+assert.equal(f.BodyMode.val(), "pairs");
+f.ContentType.val("application/json;token=SECRET");
+f.ProxyPassword.val("SECRET");
+f.Headers.val("SECRET");
+f.Url.val("https://example.com/SECRET");
+f.Status.val("MY_STATUS");
+f.Method.val("PUT");
+f.RetryDelay_number.val("59");
+first.save.trigger("click");
+assert(!JSON.stringify(data).includes("SECRET"));
+
+const edit = openForm("Request", storage, true).fields;
+assert.equal(edit.Method.val(), "GET");
+assert.equal(edit.BodyMode.val(), "raw");
+edit.BodyMode.val("advanced").trigger("change");
+assert(edit.CpBodyadvanced.checked);
+
+const second = openForm("Request", storage, false);
+assert.equal(second.fields.Status.val(), "MY_STATUS");
+assert.equal(second.fields.Method.val(), "PUT");
+assert.equal(second.fields.RetryDelay_number.val(), "59");
+assert.equal(second.fields.BodyMode.val(), "pairs");
+assert(second.fields.CpBodypairs.checked);
+assert.equal(openForm("Post", storage, false).fields.Method.val(), "GET");
+second.reset.trigger("click");
+assert.equal(second.fields.Status.val(), "CURLPRO_STATUS");
+assert.equal(second.fields.BodyMode.val(), "raw");
+assert.equal(second.fields.Method.val(), "GET");
+assert.deepEqual(data, {});
+
+const noStorage = openForm("Request", null, false);
+noStorage.save.trigger("click");
+assert.equal(noStorage.statuses[2].hidden, false);
+data["curlpro.bas.defaults.v1.Request"] = JSON.stringify({
+  Method: "PUT", Url: "SECRET", Status: "{{SECRET}}", BodyMode: "bogus", RetryDelay: "60001",
+});
+const checked = openForm("Request", storage, false);
+assert.equal(checked.fields.Url.val(), "");
+assert.equal(checked.fields.Status.val(), "CURLPRO_STATUS");
+assert.equal(checked.fields.BodyMode.val(), "raw");
+assert.equal(checked.fields.RetryDelay_number.val(), "0");
+checked.selectors.Method.val("expression");
+checked.save.trigger("click");
+assert(!JSON.stringify(data).includes("PUT"));
+checked.reset.trigger("click");
+
+const form = openForm("Request", storage, false);
+function paste(text, originalValue = "") {
+  const url = form.fields.Url.val(originalValue);
+  let blocked = false;
+  url.trigger("paste", {preventDefault: () => { blocked = true; }, clipboardData: {getData: () => text}});
+  return {url: url.val(), method: form.fields.Method.val(), blocked, error: form.error.hidden === false};
+}
+for (const [raw, method, url] of [
+  ["curl 'https://example.com/api/items?query=SECRET' --data 'SECRET' -H 'Authorization: SECRET'", "POST", "https://example.com/api/items"],
+  ['fetch("https://example.com/test", {"method": "PUT","headers":{"Authorization":"SECRET"}});', "PUT", "https://example.com/test"],
+  ["GET /sample?auth=SECRET HTTP/1.1\r\nHost: test.local\r\nCookie: SECRET\r\n\r\n", "GET", "https://test.local/sample"],
+  ["curl -X GET --url https://example.com -b 'SECRET'", "GET", "https://example.com/"],
+  ["curl -X POST -H 'Cookie: SECRET' 'https://example.com/json' --data-raw '{\"x\":\"SECRET\"}'", "POST", "https://example.com/json"],
+]) {
+  assert.deepEqual(paste(raw), {url, method, blocked: true, error: false});
+  assert.equal(form.fields.Headers.val(), "");
+}
+for (const raw of [
+  'curl "https://user:pass@example.com/"', 'curl "file:///test"', 'curl -H "x: private" https://example.com/{{VAR}}',
+  'fetch(getLocation())', 'fetch("https://example.com/", {method: run()})', 'curl https://one.test/ https://two.test/',
+  "GET /abc HTTP/1.1\r\nHost: user@host.local\r\n",
+]) {
+  const got = paste(raw);
+  assert(!got.url && got.error && got.blocked, raw);
+}
+assert(!paste("https://example.com/").blocked);
+assert(!paste("curl https://example.com/", "existing").blocked);
+form.selectors.Method.val("expression");
+assert.equal(paste("curl https://example.com/").url, "");
+
+const crypt = openForm("Crypt", storage, true);
+const action = crypt.fields.Action;
+assert.equal(action.val(), "sha512");
+assert(crypt.buttons[0].active);
+for (const [i, expected] of ["sha512", "aes-gcm-encrypt", "rsa-generate", "hkdf-sha256", "uuid-v4"].entries()) {
+  crypt.buttons[i].trigger("click");
+  assert.equal(action.val(), expected);
+  assert(crypt.variants.Action.find(v => v.value === expected).visible);
+}
+action.val("ed25519-sign").trigger("change");
+assert(crypt.buttons[2].active);
+crypt.buttons[0].trigger("click");
+crypt.buttons[2].trigger("click");
+assert.equal(action.val(), "ed25519-sign");
+action.val("[[CUSTOM]]").trigger("change");
+crypt.buttons[1].trigger("click");
+assert.equal(action.val(), "[[CUSTOM]]");
+console.log("BAS form controls passed: preferences, editing, request modes, paste and operation groups.");

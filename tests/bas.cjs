@@ -124,6 +124,69 @@ action("RestoreBrowserCookies",{Origin:base});
 action("Reset");
 action("LoadCookiesFromBrowser",{Origin:base});
 action("Get",{Url:base+"/check"},'@CONTENT === "green"');
+
+// Keep the original action IDs stable. These cases exercise 1.2 against the
+// loopback server and write only the pass/fail flag, never response data.
+action("ClientId",{SetClientIndex:false,Index:"9"},"@CLIENT === 1");
+action("SaveCookies",{Snapshot:"bas12",ParseAsJson:true},'@SAVED.snapshot === "bas12" && @SAVED.count === 1');
+action("Settings",{
+  CustomPresetEnabled:true,CustomPreset:'{"Profile":"firefox-133-windows","IPVersion":"4","Timeout":10}',
+  DebugMode:true,DebugToLog:true,DebugCharLimit:256
+},'@SELECTEDPROFILE === "firefox-133-windows"');
+action("Post",{Url:base+"/echo",BodyMode:"pairs",FormFields:"q=one two\nq=a&b=x\nflag=1"},
+  '@CONTENT === "q=one+two&q=a%26b%3Dx&flag=1"');
+action("Post",{Url:base+"/echo",BodyMode:"advanced",FormBuilder:'{"text":"Привет","n":7,"ok":true}',
+  ContentType:"application/json",ContentAsJson:true,ContentNotEmpty:true},
+  '@CONTENT.text === "Привет" && @CONTENT.n === 7 && @CONTENT.ok === true');
+action("Content",{ParseJson:true},'@CONTENT.n === 7 && @CONTENT.ok === true');
+action("Post",{Url:base+"/multipart",BodyMode:"advanced",ContentType:"multipart/form-data",ContentAsJson:true,
+  FormBuilder:JSON.stringify([{name:"title",value:"BAS"},{name:"item",filename:"sample.bin",base64:"AQID/w=="}])},
+  '@CONTENT.title === "BAS" && @CONTENT.item.filename === "sample.bin" && @CONTENT.item.base64 === "AQID/w=="');
+action("Get",{Url:base+"/redirect",GetAllRedirectHeaders:true,CheckMatch:true,
+  CheckResponseCode:true,InputValidCodes:"200-202, 304",Match:"default",
+  CheckResponseHeaders:true,InputValidHeaders:"X-Answer: two"},
+  '@STATUS === 201 && JSON.parse(@HEADERSJSON).length === 2 && JSON.parse(@HEADERSJSON)[0].status === 302 && JSON.parse(@HEADERSJSON)[1].status === 201');
+action("Get",{Url:base+"/hello",CheckMatch:true,CheckResponseCode:true,NotContainsCode:true,InputValidCodes:"400-599",
+  Match:"forbidden",NotContainsBodyText:true,CheckResponseHeaders:true,NotContainsHeadersText:true,InputValidHeaders:"X-Missing:"},
+  '@STATUS === 201 && !@ERROR');
+const bad={Url:base+"/hello",Fail:false};
+action("Get",{...bad,CheckMatch:true,CheckResponseBody:false,CheckResponseCode:true,InputValidCodes:"202-299",ActionName:"Status check"},
+  '@STATUS === 0 && @ERROR.indexOf("Status check") >= 0');
+action("Get",{...bad,CheckMatch:true,NotContainsBodyText:true,Match:"default"},'@STATUS === 0 && !!@ERROR');
+action("Get",{...bad,CheckMatch:true,CheckResponseBody:false,CheckResponseHeaders:true,InputValidHeaders:"X-Answer: three"},
+  '@STATUS === 0 && !!@ERROR');
+action("Get",{Url:base+"/empty",Fail:false,ContentNotEmpty:true},'@STATUS === 0 && !!@ERROR');
+action("Get",{...bad,ContentLengthLimit:3},'@STATUS === 0 && !!@ERROR');
+action("Get",{...bad,ContentAsJson:true},'@STATUS === 0 && !!@ERROR');
+action("Get",{Url:base+"/json",ContentAsJson:true},'@CONTENT.message === "Привет" && @CONTENT.items.length === 3');
+action("Get",{Url:base+"/charset",Charset:"auto"},'@CONTENT === "Кодировка"');
+action("Get",{Url:base+"/retry",CheckMatch:true,CheckResponseBody:false,CheckResponseCode:true,InputValidCodes:"200",
+  Rollback:false,Attempts:3,LogRetryErrors:true,EnableDelay:true,RetryDelay:10,DelayPow:true},
+  '@CONTENT === "ready" && @STATUS === 200 && !@ERROR');
+action("Get",{Url:base+"/rollback",CheckMatch:true,CheckResponseBody:false,CheckResponseCode:true,
+  InputValidCodes:"200",Rollback:true,Fail:false},'@STATUS === 0 && !!@ERROR');
+action("Get",{Url:base+"/check"},'@CONTENT === "none" && !@ERROR');
+
+// WaitId is intentionally empty. Collect the oldest of two jobs first,
+// regardless of which request the server finishes first.
+action("Get",{Url:base+"/json?delay=1",ContentAsJson:true,AsyncMode:true},
+  '@RESULTTHREADID > 0 && @THREADLIST.length === 1 && @THREADLIST[0] === @RESULTTHREADID');
+action("Post",{Url:base+"/echo",Body:"second",AsyncMode:true},
+  '@THREADLIST.length === 2 && @THREADLIST[1] === @RESULTTHREADID');
+action("Get",{WaitAsync:true},
+  '@CONTENT.message === "Привет" && @THREADLIST.length === 1 && @RESULTTHREADID < @THREADLIST[0]');
+action("Get",{WaitAsync:true},'@CONTENT === "second" && @THREADLIST.length === 0 && !@ERROR');
+action("Get",{Url:base+"/hello",ExecuteCallback:true,Code:"response.body = response.body.toUpperCase()"},
+  '@CONTENT === "DEFAULT" && @STATUS === 201');
+action("Crypt",{Action:"convert",Body:"fbff",InputEncoding:"hex",OutputEncoding:"base64url"},'@RESULT === "-_8"');
+action("Crypt",{Action:"random-string",RandomSize:16,Alphabet:"abc"},'@RESULT.length === 16 && /^[abc]+$/.test(@RESULT)');
+action("Crypt",{Action:"hkdf-sha256",Key:"test input",KeyEncoding:"utf8",Salt:"local test",Info:"BAS",KeyLength:24,
+  OutputEncoding:"hex"},'@RESULT.length === 48');
+action("Crypt",{Action:"pbkdf2-sha512",Key:"test input",KeyEncoding:"utf8",Salt:"local test",Iterations:2048,
+  KeyLength:32,OutputEncoding:"hex"},'@RESULT.length === 64');
+action("Crypt",{Action:"uuid-v4"},'@RESULT.length === 36 && @RESULT.charAt(14) === "4"');
+action("WebsocketSend",{Body:"closed",WsSendFailOnError:false},'!@WSOK && !!@ERROR');
+action("Reset");
 result("finish","true");
 lines.push("})!");
 if(tested.size!==manifest.actions.length) throw Error("Coverage incomplete");
@@ -156,6 +219,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 54 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 86 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
-console.log(target,tested.size,"actions");
+console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

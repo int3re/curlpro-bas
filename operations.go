@@ -72,7 +72,7 @@ func transform(c command) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return asText(aead.Open(nil, nil, msg, []byte(c.Info)))
+		return c.plaintext(aead.Open(nil, nil, msg, []byte(c.Info)))
 	}
 	return "", errors.New("unsupported operation")
 }
@@ -85,6 +85,20 @@ func asText(data []byte, err error) (string, error) {
 		return "", errors.New("expected UTF-8 data")
 	}
 	return string(data), nil
+}
+
+// transformResult encodes binary plaintext for the requested output format.
+// The original text interface still rejects invalid UTF-8 before JSON encoding.
+func (c command) plaintext(data []byte, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	switch c.OutputEncoding {
+	case "hex", "base64", "base64url":
+		return string(data), nil
+	default:
+		return asText(data, nil)
+	}
 }
 
 func rsaText(c command) (string, error) {
@@ -119,5 +133,5 @@ func rsaText(c command) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return asText(rsa.DecryptOAEP(sha256.New(), nil, key, msg, nil))
+	return c.plaintext(rsa.DecryptOAEP(sha256.New(), nil, key, msg, nil))
 }

@@ -95,7 +95,13 @@ func dispatch(p unsafe.Pointer, input string, stop *C.uchar) (out result) {
 	}
 	out, err := t.run(ctx, c)
 	if err != nil {
-		return result{"ok": false, "error": err.Error(), "code": cp.Code(err)}
+		r := result{"ok": false, "error": err.Error(), "code": cp.Code(err)}
+		for _, k := range []string{"debug", "retrylog", "job", "jobs"} {
+			if value, ok := out[k]; ok {
+				r[k] = value
+			}
+		}
+		return r
 	}
 	out["ok"] = true
 	return out

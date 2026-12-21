@@ -1,0 +1,120 @@
+// Called as part of the BAS interface template. The elements appear after it returns.
+(function (config) {
+    var editing = typeof _GobalModel === "undefined" || !_GobalModel.attributes ||
+        !!_GobalModel.attributes.isedit;
+    window.setTimeout(function () {
+        var root = $("#CpForm" + config.name);
+        var panel = $("#CpDefaults" + config.name);
+        if (!root.length || !panel.length || panel.data("cpReady")) return;
+        panel.data("cpReady", true);
+
+        function control(id) { return root.find("#" + id); }
+        function exclusive(left, right) {
+            control(left).on("change", function () {
+                if (this.checked) control(right).prop("checked", false).trigger("change");
+            });
+        }
+        exclusive("Http1", "Http3");
+        exclusive("Http3", "Http1");
+        exclusive("AsyncMode", "WaitAsync");
+        exclusive("WaitAsync", "AsyncMode");
+
+        var mode = control("BodyMode");
+        if (mode.length) {
+            var radios = root.find('input[name="CpBodyMode"]');
+            radios.on("change", function () {
+                if (this.checked && mode.val() !== this.value) mode.val(this.value).trigger("change");
+            });
+            mode.on("change", function () {
+                var value = mode.val();
+                if (["raw", "pairs", "advanced"].indexOf(value) === -1) value = "raw";
+                var selected = control("CpBody" + value);
+                if (!selected.is(":checked")) selected.prop("checked", true).trigger("change");
+            }).trigger("change");
+        }
+
+        // Only built-in choices are reusable. Free text, BAS expressions, paths
+        // and URLs must never be copied into preferences.
+        var key = "curlpro.bas.defaults.v1." + config.name;
+        var controls = [];
+        function register(id, kind, isValid) {
+            var field = control(kind === "int" ? id + "_number" : id);
+            if (!field.length) return;
+            controls.push({id: id, field: field, kind: kind, valid: isValid});
+        }
+        config.checks.forEach(function (id) {
+            register(id, "check", function (v) { return typeof v === "boolean"; });
+        });
+        Object.keys(config.numbers).forEach(function (id) {
+            register(id, "int", function (v) {
+                return typeof v === "string" && /^\d{1,8}$/.test(v) &&
+                    Number(v) >= (id === "Attempts" ? 1 : 0) && Number(v) <= config.numbers[id];
+            });
+        });
+        config.variables.forEach(function (id) {
+            // This is the output identifier only. Never resolve a BAS variable.
+            register(id, "var", function (v) {
+                return typeof v === "string" && /^[A-Z0-9_А-ЯЁ]{1,80}$/i.test(v);
+            });
+        });
+        config.choices.forEach(function (id) {
+            var choices = id === "BodyMode" ? ["raw", "pairs", "advanced"] : [];
+            root.find('a.variant[data-result="' + id + '"][data-variant]').each(function () {
+                choices.push(this.getAttribute("data-variant"));
+            });
+            register(id, "string", function (v) {
+                return typeof v === "string" && choices.indexOf(v) >= 0;
+            });
+        });
+        function literal(c) {
+            if (c.kind === "check" || c.kind === "var") return true;
+            return root.find('[data-selector-id="' + c.id + '"]').text().trim() === c.kind;
+        }
+        function collect() {
+            var saved = {};
+            controls.forEach(function (c) {
+                var value = c.kind === "check" ? c.field.prop("checked") : c.field.val();
+                if (literal(c) && c.valid(value)) saved[c.id] = value;
+            });
+            return saved;
+        }
+        function apply(values) {
+            controls.forEach(function (c) {
+                if (!literal(c)) return;
+                var check = c.kind === "check";
+                var v = values === null ? c.field.prop(check ? "defaultChecked" : "defaultValue") : values[c.id];
+                if (values !== null && !c.valid(v)) return;
+                if (check) c.field.prop("checked", v);
+                else c.field.val(v);
+                c.field.trigger("change");
+            });
+        }
+        function status(action) {
+            panel.find("[data-cp-status]").each(function () {
+                this.hidden = this.getAttribute("data-cp-status") !== action;
+            });
+        }
+        if (!editing) {
+            try {
+                var saved = JSON.parse(window.localStorage.getItem(key));
+                if (saved && typeof saved === "object" && !Array.isArray(saved)) apply(saved);
+            } catch (_) {
+                // Storage may be disabled in an embedded webview. The form still works.
+            }
+        }
+        panel.find('input[name="CpDefaults"]').on("click", function () {
+            this.checked = false;
+            try {
+                if (this.value === "save") {
+                    window.localStorage.setItem(key, JSON.stringify(collect()));
+                } else {
+                    window.localStorage.removeItem(key);
+                    apply(null);
+                }
+                status(this.value);
+            } catch (_) {
+                status("error");
+            }
+        });
+    }, 0);
+})

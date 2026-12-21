@@ -1,0 +1,100 @@
+"""Inputs and outputs added in 1.2. IDs used by saved 1.1 actions stay stable."""
+
+
+def field(key, en, ru, value="", choices=()):
+    return key, en, ru, value, choices
+
+
+def check(key, en, ru, value=False):
+    return field(key, en, ru, "true" if value else "false")
+
+
+def extend(op, inputs, outputs):
+    fields, results = list(inputs), list(outputs)
+    if op == "settings":
+        fields.extend([
+            check("UsePreset", "Use a browser preset", "Использовать пресет для имитации браузера", True),
+            check("CustomPresetEnabled", "Use custom settings", "Использовать пользовательские настройки"),
+            field("CustomPreset", "Custom settings (JSON)", "Пользовательские настройки (JSON)"),
+            field("ClientCert", "Client certificate (PEM)", "Клиентский сертификат (PEM)"),
+            field("ClientKey", "Path to a local key (PEM)", "Путь к локальному ключу (PEM)"),
+            field("CACert", "Root CA file (PEM)", "Файл корневого сертификата (PEM)"),
+            field("ProfileFilePath", "Create or load settings (.json)", "Создать или загрузить профиль .json без прокси и ключей"),
+            field("PreferredDNS", "Preferred DNS (IP list)", "Предпочитаемый DNS (IP через запятую)"),
+            field("DNSOverHTTPS", "DNS over HTTPS", "DNS поверх HTTPS"),
+            field("IPVersion", "IP version", "Версия IP", "auto", ["auto", "4", "6"]),
+            check("DebugMode", "Enable diagnostics", "Включить отладку"),
+            check("DebugModeInput", "Request metadata", "Параметры запроса", True),
+            check("DebugModeResult", "Response metadata", "Параметры ответа", True),
+            check("DebugOnlyErrors", "Errors only", "Только ошибки"),
+            check("DebugIgnoreConnectionErrors", "Ignore connection errors", "Пропускать ошибки соединения"),
+            field("DebugCharLimit", "Log entry limit", "Лимит символов на запись", "1024"),
+            check("DebugToLog", "Write to BAS log", "Выводить в лог BAS", True),
+            field("DebugFilePath", "Diagnostics file (.log, .jsonl)", "Файл отладки (.log, .jsonl)"),
+            check("UseKeepAlive", "Keep connections alive", "Повторно использовать соединения", True),
+            field("GlobalBefore", "Global before-request function", "Функция BAS перед запросом"),
+            field("GlobalAfter", "Global after-request function", "Функция BAS после запроса"),
+            field("GlobalError", "Global error function", "Функция BAS при ошибке"),
+        ])
+        results.append(("SelectedProfile", "Selected preset", "Выбранный профиль", "_cpResult.profile"))
+    if op == "request":
+        if any(f[0] == "Body" for f in inputs):
+            fields.extend([
+                field("BodyMode", "Body mode", "Режим данных", "raw"),
+                field("FormFields", "One name=value per line", "Пары имя=значение, по одной в строке"),
+                field("FormBuilder", "JSON object or array of fields", "JSON-объект или массив полей"),
+            ])
+        fields.extend([
+            check("UseGlobalCallbacks", "Use global handlers", "Использовать глобальные обработчики", True),
+            check("ContentNotEmpty", "Require non-empty body", "Тело не должно быть пустым"),
+            check("ContentAsJson", "Parse JSON", "Парсить как JSON"),
+            field("Charset", "Encoding", "Кодировка", "auto", ["auto", "utf-8", "windows-1251", "base64"]),
+            field("ContentLengthLimit", "Body length limit (bytes, 0 inherits)", "Лимит тела в байтах (0 из настроек)", "0"),
+            check("GetAllRedirectHeaders", "Include redirect headers", "Заголовки всех перенаправлений"),
+            check("CheckResponseCode", "Check status", "Проверять статус"),
+            check("NotContainsCode", "Exclude codes", "Исключить коды"),
+            field("InputValidCodes", "Status codes or ranges", "Коды ответа, например 200, 202–204"),
+            check("CheckResponseBody", "Check body", "Проверять тело", True),
+            check("NotContainsBodyText", "Exclude body text", "Не содержит текст"),
+            check("CheckResponseHeaders", "Check headers", "Проверять заголовки"),
+            check("NotContainsHeadersText", "Exclude header text", "Не содержит заголовок"),
+            field("InputValidHeaders", "Expected headers", "Заголовки для проверки"),
+            field("ActionName", "Action name", "Название действия"),
+            check("LogRetryErrors", "Log retry errors", "Лог ошибок при повторе"),
+            check("EnableDelay", "Delay before retry", "Задержка перед повтором"),
+            check("DelayPow", "Exponential backoff", "Удваивать задержку"),
+            field("BeforeRequestFunctionName", "Before request", "Функция BAS перед запросом"),
+            field("AfterRequestFunctionName", "After request", "Функция BAS после запроса"),
+            field("RequestFunctionName", "On request error", "Функция BAS при ошибке"),
+            check("AsyncMode", "Start in background", "Запустить в фоне"),
+            check("LogAddThreadSuccess", "Log start", "Записать успешный запуск в лог"),
+            check("LogAddThreadError", "Log start errors", "Записать ошибку запуска в лог", True),
+            check("WaitAsync", "Collect an earlier result", "Дождаться фонового запроса"),
+            field("WaitId", "Job ID (empty for oldest)", "ID запроса (пусто для первого)"),
+            check("ExecuteCallback", "Run JavaScript for the response", "Выполнить JavaScript после запроса"),
+            field("Code", "Local JavaScript (response)", "Локальный JavaScript, объект response"),
+        ])
+        results.extend([("ResultThreadId", "Background request ID", "ID фонового запроса", "_cpResult.job || 0"),
+                        ("ThreadList", "Pending requests", "Список фоновых запросов", "_cpResult.jobs || []")])
+    if op == "client":
+        fields.append(check("SetClientIndex", "Set client index", "Установить индекс HTTP-клиента", True))
+    if op == "savecookies":
+        fields.append(check("ParseAsJson", "Return snapshot metadata as JSON", "Вернуть сведения о снимке как JSON"))
+        results[0] = (*results[0][:3], "(<%= inParseAsJson %> ? {snapshot:_cpResult.snapshot,count:_cpResult.count} : _cpResult.snapshot)")
+    if op == "wssend":
+        fields.append(check("WsSendFailOnError", "Fail on send error", "Вызывать fail() при ошибке отправки", True))
+    if op == "crypt":
+        enc = ["auto", "utf8", "base64", "base64url", "hex"]
+        fields.extend([
+            field("InputEncoding", "Input encoding", "Кодировка данных", "auto", enc),
+            field("OutputEncoding", "Output encoding", "Кодировка результата", "auto", enc),
+            field("KeyEncoding", "Key encoding", "Кодировка ключа", "auto", enc + ["pem"]),
+            field("Signature", "Signature", "Подпись"),
+            field("KeyLength", "Derived bytes or RSA bits", "Длина ключа в байтах или биты RSA (0 по умолчанию)", "0"),
+            field("Iterations", "Iterations", "Число итераций", "600000"),
+            field("RandomSize", "Output size", "Размер результата", "32"),
+            field("Alphabet", "Alphabet", "Алфавит"),
+        ])
+        results.extend([("PublicKey", "Public key (PEM)", "Открытый ключ (PEM)", "_cpResult.publickey"),
+                        ("PrivateKey", "Private key (PEM)", "Закрытый ключ (PEM)", "_cpResult.privatekey")])
+    return fields, results

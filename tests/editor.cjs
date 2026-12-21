@@ -126,6 +126,10 @@ for (const action of manifest.actions) {
   let pageResult;
   const page = {location:{origin:"https://example.com"},document:{cookie:"curlpro_pref_theme=blue"}};
   const runtime = {
+    _if: (condition, fn) => {if (condition) fn();},
+    _call_function: (fn, data) => fn(data),
+    _result_function: () => undefined,
+    log: () => {},
     page: () => ({script: code => { pageResult = vm.runInNewContext(code, page); }}),
     native_async: invoke(true), native: invoke(false),
     _result: () => pageResult || '{"ok":true,"body":"Тест","status":201}',
@@ -144,6 +148,23 @@ for (const action of manifest.actions) {
     assert.equal(runtime.VAR_CURLPRO_STATUS, 0);
     assert.equal(runtime.VAR_CURLPRO_CONTENT, "");
     assert.equal(runtime.VAR_CURLPRO_ERROR, "timeout");
+    values.ExecuteCallback.checked = true;
+    inputs.Code = "response.body = response.body.toUpperCase()";
+    inputs.BeforeRequestFunctionName = "Before";
+    inputs.AfterRequestFunctionName = "After";
+    inputs.RequestFunctionName = "OnError";
+    const calls = [];
+    runtime.Before = data => calls.push(data.method);
+    runtime.After = data => calls.push(data.status);
+    runtime.OnError = data => calls.push(data.error);
+    vm.runInNewContext(select, editor);
+    const hooks = script.replace(/\)!\s*\n/g, ");\n");
+    runtime._result = () => '{"ok":true,"body":"example","status":200}';
+    vm.runInNewContext(hooks, runtime);
+    assert.equal(runtime.VAR_CURLPRO_CONTENT, "EXAMPLE");
+    runtime._result = () => '{"ok":false,"error":"test","body":""}';
+    vm.runInNewContext(hooks, runtime);
+    assert.deepEqual(calls, [values.Method.value_string, 200, values.Method.value_string, "test"]);
   }
   console.log("OK", action.name);
 }

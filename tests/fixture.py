@@ -1,5 +1,8 @@
 """Loopback-only fixture for the interactive BAS integration project."""
 
+import asyncio
+import base64
+
 from aiohttp import web
 
 
@@ -21,6 +24,42 @@ async def handler(request):
         raise web.HTTPFound(location="/hello")
     if request.path == "/echo":
         return web.Response(body=await request.read(), content_type="application/octet-stream")
+    if request.path == "/multipart":
+        if request.content_type != "multipart/form-data":
+            raise web.HTTPBadRequest(text="expected multipart/form-data")
+        # Inspect the transmitted test bytes in memory, without creating files.
+        fields = {}
+        reader = await request.multipart()
+        async for part in reader:
+            if part.filename:
+                data = await part.read()
+                fields[part.name] = {"filename": part.filename, "base64": base64.b64encode(data).decode("ascii")}
+            else:
+                fields[part.name] = await part.text()
+        return web.json_response(fields)
+    if request.path == "/json":
+        if request.query.get("delay") == "1":
+            await asyncio.sleep(0.1)
+        return web.json_response({"message": "Привет", "items": [1, 2, 3]})
+    if request.path == "/charset":
+        return web.Response(body="Кодировка".encode("cp1251"), headers={"Content-Type": "text/plain; charset=windows-1251"})
+    if request.path == "/empty":
+        return web.Response(status=204)
+    if request.path == "/retry":
+        # Store only a test counter in the current client. Independent runs do
+        # not depend on global server state, even after an interrupted project.
+        attempt = request.cookies.get("curlpro_pref_attempt", "0")
+        if attempt in ("0", "1"):
+            response = web.Response(text="retry", status=503)
+            response.set_cookie("curlpro_pref_attempt", str(int(attempt) + 1), path="/retry")
+        else:
+            response = web.Response(text="ready")
+            response.del_cookie("curlpro_pref_attempt", path="/retry")
+        return response
+    if request.path == "/rollback":
+        response = web.Response(text="temporary", status=503)
+        response.set_cookie("curlpro_pref_theme", "temporary", path="/")
+        return response
     if request.path == "/check":
         return web.Response(text=request.cookies.get("curlpro_pref_theme", "none"))
     if request.path == "/set":

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +36,11 @@ var profiles = sync.OnceValues(func() ([]string, error) {
 })
 
 type command struct {
+	requestFields
+	settingsFields
+	transformFields
+	AsyncMode, WaitAsync                                               bool
+	WaitID                                                             string
 	Op, Profile, Proxy, Method, URL, Headers, Body, Protocol, Encoding string
 	ProxyType, ProxyLogin, ProxyPassword                               string
 	DefaultHeaders                                                     *bool
@@ -63,6 +67,9 @@ type thread struct {
 }
 
 type client struct {
+	jobs       map[int]*requestJob
+	nextJob    int
+	lastRaw    []byte
 	session    *cp.Session
 	config     command
 	last       result
@@ -81,16 +88,21 @@ func (t *thread) close() {
 }
 
 func (v *client) close() {
+	v.stopRequests()
 	v.disconnect()
 	if v.session != nil {
 		v.session.Close()
 	}
 	v.session = nil
 	v.last = nil
+	v.lastRaw = nil
 	v.message = ""
 }
 
 func (v *client) configure(c command) error {
+	if err := prepareSettings(&c); err != nil {
+		return err
+	}
 	if c.Profile == "" {
 		c.Profile = defaultProfile
 	}
@@ -122,13 +134,14 @@ func (v *client) configure(c command) error {
 		c.Limit = 16
 	}
 	o.MaxResponseSize = int64(c.Limit) << 20
-	next, err := cp.NewSession(c.Profile, o)
+	next, err := newConfiguredSession(c, o)
 	if err != nil {
 		return err
 	}
 	v.close()
 	v.session = next
-	v.config = command{Profile: c.Profile, Timeout: c.Timeout, Redirects: c.Redirects, Proxy: c.Proxy,
+	c.ProfileFilePath = ""
+	v.config = command{settingsFields: c.settingsFields, Profile: c.Profile, Timeout: c.Timeout, Redirects: c.Redirects, Proxy: c.Proxy,
 		DefaultHeaders: c.DefaultHeaders, MaxRedirects: c.MaxRedirects, ConnectTimeout: c.ConnectTimeout, Limit: c.Limit}
 	return nil
 }
@@ -157,14 +170,25 @@ func (t *thread) run(ctx context.Context, c command) (result, error) {
 		}
 		return result{"index": t.index}, nil
 	case "crypt":
-		s, e := transform(c)
-		return result{"value": s}, e
+		return transformResult(c)
 	}
 	if t.clients[t.index] == nil {
 		t.clients[t.index] = &client{}
 	}
 	v := t.clients[t.index]
+	started := time.Now()
 	out, err := v.execute(ctx, c)
+	if err == nil && (c.Op == "settings" || c.Op == "configure" || c.Op == "reset") {
+		out["index"] = t.index
+	}
+	if c.Op == "request" && !c.AsyncMode && !c.WaitAsync {
+		if line := v.recordDebug(started, out, err, c); line != "" {
+			if out == nil {
+				out = result{}
+			}
+			out["debug"] = line
+		}
+	}
 	if err != nil {
 		v.message = err.Error()
 	}
@@ -178,7 +202,10 @@ func (v *client) execute(ctx context.Context, c command) (result, error) {
 		v.config = command{}
 		return result{}, nil
 	case "configure", "settings":
-		return result{}, v.configure(c)
+		if err := v.configure(c); err != nil {
+			return nil, err
+		}
+		return result{"profile": v.config.Profile}, nil
 	case "proxy":
 		config := v.config
 		address, err := proxyAddress(c)
@@ -202,11 +229,11 @@ func (v *client) execute(ctx context.Context, c command) (result, error) {
 	}
 	switch c.Op {
 	case "setheader":
-		headers, err := parseHeaders(c.Headers)
+		headers, suppress, err := headerEdits(c.Headers)
 		if err != nil {
 			return nil, err
 		}
-		if c.Name != "" || len(headers) == 0 {
+		if c.Name != "" || len(headers)+len(suppress) == 0 {
 			if !validHeader(c.Name, c.Value) {
 				return nil, errors.New("invalid HTTP header")
 			}
@@ -215,15 +242,28 @@ func (v *client) execute(ctx context.Context, c command) (result, error) {
 		for k, value := range headers {
 			v.session.SetHeader(k, value)
 		}
+		for _, k := range suppress {
+			v.session.SuppressHeader(k)
+		}
 	case "clearheaders":
 		v.session.ResetHeaders()
 	case "request":
+		if c.WaitAsync && c.AsyncMode {
+			return nil, errors.New("choose start or wait, not both")
+		}
+		if c.AsyncMode {
+			return v.startRequest(ctx, c)
+		}
 		v.last = nil
+		v.lastRaw = nil
 		v.message = ""
+		if c.WaitAsync {
+			return v.waitRequest(ctx, c.WaitID)
+		}
 		out, err := v.request(ctx, c)
 		if err == nil {
 			v.last = out
-			v.lastBase64 = c.Encoding == "base64"
+			v.lastBase64 = c.responseAsBase64()
 		}
 		return out, err
 	case "savecookies", "restorecookies", "frombrowser", "tobrowser":
@@ -291,41 +331,16 @@ func (t *client) request(ctx context.Context, c command) (result, error) {
 	default:
 		return nil, errors.New("expected auto, http1, h2 or h3")
 	}
-	headers, err := parseHeaders(c.Headers)
+	headers, suppress, err := headerEdits(c.Headers)
 	if err != nil {
 		return nil, err
 	}
 	r.Headers = headers
+	r.SuppressHeaders = suppress
 	if err := applyRequestOptions(&r, c); err != nil {
 		return nil, err
 	}
-	switch c.Encoding {
-	case "", "utf8":
-		if c.Body != "" {
-			r.Body = []byte(c.Body)
-		}
-	case "base64":
-		data, err := base64.StdEncoding.DecodeString(c.Body)
-		if err != nil {
-			return nil, err
-		}
-		if len(data) > 0 {
-			r.Body = data
-		}
-	default:
-		return nil, errors.New("expected utf8 or base64")
-	}
-	resp, err := t.doRequest(r, c)
-	if err != nil {
-		return nil, err
-	}
-	var body string
-	if c.Encoding == "base64" {
-		body = base64.StdEncoding.EncodeToString(resp.Body)
-	} else {
-		body = string(resp.Body)
-	}
-	return result{"status": resp.Status, "url": resp.URL, "body": body, "headers": resp.Headers, "protocol": resp.Proto}, nil
+	return t.sendRequest(r, c)
 }
 
 var releasePattern = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.0$`)

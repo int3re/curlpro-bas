@@ -75,6 +75,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           node tests/editor.cjs
           if ($LASTEXITCODE) { exit 1 }
+          node tests/form_controls.cjs
+          if ($LASTEXITCODE) { exit 1 }
           node tests/bas.cjs CurlPro-Integration
       - name: Test installer in a temporary directory
         if: steps.plan.outputs.build == 'true'

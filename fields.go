@@ -15,6 +15,22 @@ import (
 	"golang.org/x/net/html/charset"
 )
 
+type requestFields struct {
+	InputValidCodes, InputValidBody, InputValidHeaders           string
+	NotContainsCode, NotContainsBodyText, NotContainsHeadersText bool
+	ContentNotEmpty, ContentAsJson, GetAllRedirectHeaders        bool
+	ContentLengthLimit                                           int
+	DelayPow, LogRetryErrors                                     bool
+	ActionName, PostMode                                         string
+}
+
+// Earlier projects used Encoding for both the request and its response.
+// An explicit response character set takes precedence over that default.
+func (c command) responseAsBase64() bool {
+	label := strings.TrimSpace(c.Charset)
+	return strings.EqualFold(label, "base64") || (label == "" && c.Encoding == "base64")
+}
+
 func applyRequestOptions(r *cp.Request, c command) error {
 	if c.ConnectTimeout < 0 || c.ConnectTimeout > 3600 || c.ResponseTimeout < 0 || c.ResponseTimeout > 3600 {
 		return errors.New("request timeouts must be 0 (inherit) or 1..3600 seconds")
@@ -54,23 +70,32 @@ func applyRequestOptions(r *cp.Request, c command) error {
 // returned to BAS had to replace invalid UTF-8. Repeated reads are independent.
 func (v *client) decodedContent(label string) (string, error) {
 	body, _ := v.last["body"].(string)
-	label = strings.ToLower(strings.TrimSpace(label))
-	if label == "base64" {
-		if v.lastBase64 {
+	headers, _ := v.last["headers"].(map[string][]string)
+	if v.lastRaw != nil {
+		body = string(v.lastRaw)
+	} else if v.lastBase64 {
+		if strings.EqualFold(strings.TrimSpace(label), "base64") {
 			return body, nil
 		}
-		return base64.StdEncoding.EncodeToString([]byte(body)), nil
-	}
-	if v.lastBase64 {
 		raw, err := base64.StdEncoding.DecodeString(body)
 		if err != nil {
 			return "", err
 		}
 		body = string(raw)
 	}
+	return decodeContent(body, headers, label)
+}
+
+func decodeContent(body string, headers map[string][]string, label string) (string, error) {
+	label = strings.ToLower(strings.TrimSpace(label))
+	if label == "" {
+		return body, nil
+	}
+	if label == "base64" {
+		return base64.StdEncoding.EncodeToString([]byte(body)), nil
+	}
 	if label == "auto" {
 		label = "utf-8"
-		headers, _ := v.last["headers"].(map[string][]string)
 		for name, values := range headers {
 			if strings.EqualFold(name, "Content-Type") && len(values) > 0 {
 				if _, params, err := mime.ParseMediaType(values[0]); err == nil && params["charset"] != "" {
@@ -95,6 +120,10 @@ func (v *client) decodedContent(label string) (string, error) {
 
 func proxyAddress(c command) (string, error) {
 	addr := strings.TrimSpace(c.Proxy)
+	c.ProxyType = strings.ToLower(strings.TrimSpace(c.ProxyType))
+	if c.ProxyType == "socks5a" {
+		c.ProxyType = "socks5h"
+	}
 	if addr == "" {
 		if c.ProxyLogin != "" || c.ProxyPassword != "" {
 			return "", errors.New("missing proxy URL")
@@ -116,9 +145,11 @@ func proxyAddress(c command) (string, error) {
 		u.Scheme = c.ProxyType
 	}
 	switch u.Scheme {
-	case "http", "https", "socks5":
+	case "socks5a":
+		u.Scheme = "socks5h"
+	case "http", "https", "socks5", "socks5h":
 	default:
-		return "", errors.New("expected http, https or socks5 proxy")
+		return "", errors.New("expected HTTP, HTTPS, SOCKS5 or SOCKS5A proxy")
 	}
 	if c.ProxyLogin != "" || c.ProxyPassword != "" {
 		if c.ProxyLogin == "" {
@@ -127,6 +158,49 @@ func proxyAddress(c command) (string, error) {
 		u.User = url.UserPassword(c.ProxyLogin, c.ProxyPassword)
 	}
 	return u.String(), nil
+}
+
+// In the line editor "Name:" suppresses a field and "Name;" sends an empty
+// value. JSON keeps its original semantics, including empty strings.
+func headerEdits(text string) (map[string]string, []string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || strings.HasPrefix(text, "{") {
+		h, err := parseHeaders(text)
+		return h, nil, err
+	}
+	fields := make(map[string]string)
+	removed := make(map[string]bool)
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		name, value, colon := strings.Cut(line, ":")
+		if !colon {
+			var semicolon bool
+			name, semicolon = strings.CutSuffix(name, ";")
+			if !semicolon {
+				return nil, nil, errors.New("expected Name: value, Name: or Name;")
+			}
+		}
+		name = http.CanonicalHeaderKey(strings.TrimSpace(name))
+		value = strings.Trim(value, " \t")
+		if !validHeader(name, value) {
+			return nil, nil, errors.New("invalid HTTP header")
+		}
+		if colon && value == "" {
+			delete(fields, name)
+			removed[name] = true
+		} else {
+			delete(removed, name)
+			fields[name] = value
+		}
+	}
+	var suppress []string
+	for name := range removed {
+		suppress = append(suppress, name)
+	}
+	return fields, suppress, nil
 }
 
 // Parse the whole list before mutating session headers.
@@ -153,18 +227,8 @@ func parseHeaders(text string) (map[string]string, error) {
 			fields[name] = *v
 		}
 	} else {
-		for _, line := range strings.Split(text, "\n") {
-			if strings.TrimSpace(line) == "" {
-				continue
-			}
-			k, v, ok := strings.Cut(strings.TrimSuffix(line, "\r"), ":")
-			k = strings.TrimSpace(k)
-			v = strings.Trim(v, " \t")
-			if !ok || !validHeader(k, v) {
-				return nil, invalid
-			}
-			fields[http.CanonicalHeaderKey(k)] = v
-		}
+		edits, _, err := headerEdits(text)
+		return edits, err
 	}
 	return fields, nil
 }

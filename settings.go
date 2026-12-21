@@ -1,0 +1,166 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	cp "github.com/curlpro/curlpro"
+)
+
+type settingsFields struct {
+	ClientCert, ClientKey, CACert           string
+	PreferredDNS, DNSOverHTTPS, IPVersion   string
+	UseKeepAlive                            *bool
+	ProfileFilePath, CustomPreset           string
+	DebugMode, DebugOnlyErrors              bool
+	DebugModeInput, DebugModeResult         *bool
+	DebugIgnoreConnectionErrors, DebugToLog bool
+	DebugCharLimit                          int
+	DebugFilePath                           string
+}
+
+// Persist an allow-list of ordinary session options. A preset can never select
+// a proxy, point to a key, write a log or import another file.
+type profileSettings struct {
+	Profile, IPVersion                           string
+	Timeout, ConnectTimeout, MaxRedirects, Limit int
+	DefaultHeaders, Redirects, UseKeepAlive      *bool
+}
+
+func profileOf(c command) profileSettings {
+	return profileSettings{
+		Profile: c.Profile, IPVersion: c.IPVersion, Timeout: c.Timeout, ConnectTimeout: c.ConnectTimeout,
+		MaxRedirects: c.MaxRedirects, Limit: c.Limit, DefaultHeaders: c.DefaultHeaders,
+		Redirects: c.Redirects, UseKeepAlive: c.UseKeepAlive,
+	}
+}
+
+const presetMaxSize = 64 << 10
+
+func overlayPreset(c *command, data []byte) error {
+	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	invalid := errors.New("expected a curlPro settings JSON object with supported profile options")
+	if len(data) == 0 || data[0] != '{' || len(data) > presetMaxSize {
+		return invalid
+	}
+	p := profileOf(*c)
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF {
+		return invalid
+	}
+	c.Profile, c.IPVersion, c.Timeout, c.ConnectTimeout = p.Profile, p.IPVersion, p.Timeout, p.ConnectTimeout
+	c.MaxRedirects, c.Limit, c.DefaultHeaders, c.Redirects, c.UseKeepAlive = p.MaxRedirects, p.Limit, p.DefaultHeaders, p.Redirects, p.UseKeepAlive
+	return nil
+}
+
+// localDestination rejects remote volumes, device names and alternate streams,
+// and resolves the parent. Do not follow a link at the destination itself.
+func settingsPath(path string, allowNew bool, maxSize int64) (string, bool, error) {
+	p, err := localDestination(path)
+	if err != nil {
+		return "", false, err
+	}
+	st, err := os.Lstat(p)
+	if allowNew && errors.Is(err, os.ErrNotExist) {
+		return p, false, nil
+	}
+	if err != nil || !st.Mode().IsRegular() || (maxSize > 0 && st.Size() > maxSize) {
+		return "", false, errors.New("expected a regular local file within the size limit")
+	}
+	return p, true, nil
+}
+
+func prepareSettings(c *command) error {
+	if c.ProfileFilePath != "" {
+		path, exists, err := settingsPath(c.ProfileFilePath, true, presetMaxSize)
+		if err != nil || !strings.EqualFold(filepath.Ext(path), ".json") {
+			return errors.New("expected a local .json profile up to 64 KiB")
+		}
+		c.ProfileFilePath = path
+		if exists {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return errors.New("could not read local profile")
+			}
+			if err := overlayPreset(c, data); err != nil {
+				return err
+			}
+			c.ProfileFilePath = ""
+		}
+	}
+	if strings.TrimSpace(c.CustomPreset) != "" {
+		if err := overlayPreset(c, []byte(c.CustomPreset)); err != nil {
+			return err
+		}
+	}
+	c.CustomPreset = ""
+	c.IPVersion = strings.TrimSpace(c.IPVersion)
+	switch c.IPVersion {
+	case "auto", "":
+		c.IPVersion = ""
+	case "4", "6":
+	default:
+		return errors.New("expected IP version auto, 4 or 6")
+	}
+	c.PreferredDNS = strings.TrimSpace(c.PreferredDNS)
+	c.DNSOverHTTPS = strings.TrimSpace(c.DNSOverHTTPS)
+	if c.DNSOverHTTPS != "" {
+		u, err := url.Parse(c.DNSOverHTTPS)
+		if err != nil || !strings.HasPrefix(c.DNSOverHTTPS, "https://") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+			return errors.New("expected an HTTPS resolver URL without credentials or fragment")
+		}
+		if c.PreferredDNS != "" && c.PreferredDNS != "system" {
+			return errors.New("choose either DNS servers or DNS over HTTPS")
+		}
+	} else if strings.HasPrefix(c.PreferredDNS, "https://") {
+		return errors.New("use the DNS over HTTPS field for an HTTPS resolver")
+	}
+	if (c.ClientCert == "") != (c.ClientKey == "") {
+		return errors.New("mTLS requires both a client certificate and a private key")
+	}
+	for _, name := range []*string{&c.ClientCert, &c.ClientKey, &c.CACert} {
+		if *name != "" {
+			p, _, err := settingsPath(*name, false, 16<<20)
+			if err != nil {
+				return errors.New("expected existing local PEM certificate and key files up to 16 MiB")
+			}
+			*name = p
+		}
+	}
+	return prepareDebug(c)
+}
+
+func newConfiguredSession(c command, o cp.Options) (*cp.Session, error) {
+	o.ClientCert, o.ClientKey, o.CACert = c.ClientCert, c.ClientKey, c.CACert
+	o.IPVersion = c.IPVersion
+	o.DNS = c.PreferredDNS
+	if c.DNSOverHTTPS != "" {
+		o.DNS = c.DNSOverHTTPS
+	}
+	if c.UseKeepAlive != nil {
+		o.DisableKeepAlive = !*c.UseKeepAlive
+	}
+	next, err := cp.NewSession(c.Profile, o)
+	if err != nil {
+		// Parser errors can contain the file path or a raw resolver URL.
+		if o.ClientCert != "" || o.CACert != "" || o.DNS != "" {
+			return nil, errors.New("cannot start session, check the profile, DNS and PEM settings")
+		}
+		return nil, err
+	}
+	if c.ProfileFilePath != "" {
+		data, err := json.MarshalIndent(profileOf(c), "", "  ")
+		if err != nil || saveResponse(c.ProfileFilePath, append(data, '\n')) != nil {
+			next.Close()
+			return nil, errors.New("cannot create new profile file")
+		}
+	}
+	return next, nil
+}

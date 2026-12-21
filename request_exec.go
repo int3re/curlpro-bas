@@ -1,9 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -84,8 +84,8 @@ func saveResponse(path string, data []byte) error {
 // Go's core rolls back failed handshakes and redirects. For failures during a
 // body read, Do would discard the change log. Retain the stream in that case.
 // Every attempt gets a separate Request so it starts with a fresh change log.
-func (v *client) attempt(r cp.Request) (*cp.Response, error) {
-	if !r.TrackCookies {
+func (v *client) attempt(r cp.Request, maxBytes int) (*cp.Response, error) {
+	if !r.TrackCookies && maxBytes == 0 {
 		return v.session.Do(&r)
 	}
 	st, err := v.session.DoStream(&r)
@@ -93,8 +93,12 @@ func (v *client) attempt(r cp.Request) (*cp.Response, error) {
 		return nil, err
 	}
 	defer st.Close()
-	resp := &cp.Response{Status: st.Status, URL: st.URL, Headers: st.Headers, Proto: st.Proto, CookieChanges: st.CookieChanges}
+	resp := &cp.Response{Status: st.Status, URL: st.URL, Headers: st.Headers, Proto: st.Proto, CookieChanges: st.CookieChanges,
+		RawHeaders: st.RawHeaders, History: st.History}
 	limit := int64(v.config.Limit) << 20
+	if maxBytes > 0 {
+		limit = min(limit, int64(maxBytes))
+	}
 	resp.Body, err = io.ReadAll(io.LimitReader(st, limit+1))
 	if err == nil && int64(len(resp.Body)) > limit {
 		err = errors.New("response exceeds the configured size limit")
@@ -102,11 +106,45 @@ func (v *client) attempt(r cp.Request) (*cp.Response, error) {
 	return resp, err
 }
 
-func (v *client) doRequest(r cp.Request, c command) (*cp.Response, error) {
+func (v *client) sendRequest(r cp.Request, c command) (result, error) {
+	var log []string
+	out, err := v.doRequest(r, c, &log)
+	if len(log) > 0 {
+		if out == nil {
+			out = result{}
+		}
+		out["retrylog"] = log
+	}
+	if name := strings.Join(strings.Fields(c.ActionName), " "); name != "" && err != nil {
+		err = fmt.Errorf("%s: %w", name, err)
+	}
+	return out, err
+}
+
+func (v *client) doRequest(r cp.Request, c command, log *[]string) (result, error) {
 	if c.Attempts < 0 || c.Attempts > 10 || c.RetryDelay < 0 || c.RetryDelay > 60000 {
 		return nil, errors.New("expected 1..10 attempts and a delay of 0..60000 ms")
 	}
+	if c.ContentLengthLimit < 0 {
+		return nil, errors.New("response byte limit cannot be negative")
+	}
+	if c.ContentAsJson && c.responseAsBase64() {
+		return nil, errors.New("choose a text response encoding to parse JSON")
+	}
+	codes, err := parseStatusList(c.InputValidCodes)
+	if err != nil {
+		return nil, err
+	}
+	if c.Charset != "" {
+		if _, err := decodeContent("", nil, c.Charset); err != nil {
+			return nil, err
+		}
+	}
+	if err := makeBody(&r, c); err != nil {
+		return nil, err
+	}
 	attempts := max(c.Attempts, 1)
+	delay := c.RetryDelay
 	var destination string
 	if c.FilePath != "" {
 		path, err := localDestination(c.FilePath)
@@ -120,9 +158,19 @@ func (v *client) doRequest(r cp.Request, c command) (*cp.Response, error) {
 		if err := r.Ctx.Err(); err != nil {
 			return nil, err
 		}
-		response, err := v.attempt(r)
-		if err == nil && c.Match != "" && !bytes.Contains(response.Body, []byte(c.Match)) {
-			err = errors.New("response body does not contain the expected text")
+		response, err := v.attempt(r, c.ContentLengthLimit)
+		var out result
+		var reason string
+		if err == nil {
+			out, err = responseResult(response, c, codes)
+			reason = fmt.Sprintf("response validation (HTTP %d)", response.Status)
+		} else {
+			// Only log the core's fixed error classification. Network errors
+			// themselves may include URLs, headers or private proxy details.
+			reason = "request failed"
+			if code := cp.Code(err); code != "" {
+				reason += " (" + string(code) + ")"
+			}
 		}
 		retry := err != nil && !cp.Permanent(err)
 		if err == nil {
@@ -132,7 +180,10 @@ func (v *client) doRequest(r cp.Request, c command) (*cp.Response, error) {
 			err = saveResponse(destination, response.Body)
 		}
 		if err == nil {
-			return response, nil
+			if c.Charset != "" && !c.responseAsBase64() {
+				v.lastRaw = response.Body
+			}
+			return out, nil
 		}
 		if c.Rollback && response != nil {
 			if undoErr := v.session.UndoCookies(response.CookieChanges); undoErr != nil {
@@ -142,8 +193,14 @@ func (v *client) doRequest(r cp.Request, c command) (*cp.Response, error) {
 		if attempt >= attempts || !retry {
 			return nil, err
 		}
-		if err := waitRetry(r.Ctx, c.RetryDelay); err != nil {
+		if c.LogRetryErrors {
+			*log = append(*log, fmt.Sprintf("Attempt %d/%d: %s. Retry in %d ms", attempt, attempts, reason, delay))
+		}
+		if err := waitRetry(r.Ctx, delay); err != nil {
 			return nil, err
+		}
+		if c.DelayPow {
+			delay = min(60000, delay*2)
 		}
 	}
 }

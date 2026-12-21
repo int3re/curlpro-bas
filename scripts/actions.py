@@ -2,7 +2,10 @@
 
 import json
 
-from layout import CHECKS, INLINE, NUMBERS, PAIRS, REQUEST_OUTPUTS, arrange
+import handlers
+from controls import extend
+from form_hints import field_help
+from layout import CHECKS, INLINE, NUMBERS, PAIRS, REQUEST_OUTPUTS, VISIBLE, arrange, preferences
 
 DEFAULT = "chrome-158-windows"
 
@@ -20,6 +23,11 @@ def generate(folder, profiles):
         return "tr(" + js(en) + ")"
 
     def action(name, en, ru, op, help_en, help_ru, inputs=(), outputs=()):
+        inputs, outputs = extend(op, inputs, outputs)
+        input_keys = {i[0] for i in inputs}
+        def visible(key):
+            return (",visible_if_checked:" + js(VISIBLE[key])
+                    if VISIBLE.get(key) in input_keys else "")
         base = "CurlPro_" + name
         ui = ['<div class="container-fluid">']
         fields = {}
@@ -31,13 +39,19 @@ def generate(folder, profiles):
             opts += ',default_selector:"string",disable_int:true,value_string:' + js(default)
             var = "in" + key
             if key in CHECKS:
-                options = "id:" + js(key) + ",title:" + label(english, russian) + ",checked:" + default
+                options = "id:" + js(key) + ",title:" + label(english, russian) + ",checked:" + default + visible(key)
+                options += field_help(op, key, label(english, russian), label)
                 widget = "checkbox_inline" if key in INLINE else "checkbox"
                 fields[key] = "<%= _.template($('#" + widget + "').html())({" + options + "}) %>"
                 select.append('var ' + var + ' = $("#' + key + '").is(":checked");')
                 args.append(var + ":" + var)
-                if key in ("DefaultHeaders", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback"):
-                    payload.append(key.lower() + ":<%= " + var + " %>")
+                if key in ("DefaultHeaders", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
+                           "ContentNotEmpty", "ContentAsJson", "GetAllRedirectHeaders", "DelayPow", "LogRetryErrors",
+                           "NotContainsCode", "NotContainsBodyText", "NotContainsHeadersText", "AsyncMode", "WaitAsync",
+                           "UseKeepAlive", "DebugMode", "DebugModeInput", "DebugModeResult", "DebugToLog",
+                           "DebugOnlyErrors", "DebugIgnoreConnectionErrors"):
+                    condition = (("<%= in" + VISIBLE[key] + " %> && ") if VISIBLE.get(key) in input_keys else "")
+                    payload.append(key.lower() + ":" + condition + "<%= " + var + " %>")
                 continue
             if key in NUMBERS:
                 opts = ("id:" + js(key) + ",description:" + label(english, russian) +
@@ -45,25 +59,31 @@ def generate(folder, profiles):
                         ',min_number:' + ("1" if key == "Attempts" else "0") + ',max_number:' + str(NUMBERS[key]))
             if op == "request" and key in PAIRS:
                 opts += ",dont_use_top:true,dont_use_col:true"
-            if key == "Match":
-                opts += ',visible_if_checked:"CheckMatch"'
+            opts += visible(key)
+            opts += field_help(op, key, label(english, russian), label)
+            if key in handlers.CALLBACKS or key in ("BodyMode", "Code"):
+                opts += ",disable_expression:true"
             if choices:
                 opts += ",variants:" + js(choices) + ",variants_are_text:true"
-            if key in ("Body", "Headers", "Key"):
+            if key in ("Body", "Headers", "Key", "Code", "FormFields", "FormBuilder", "CustomPreset", "InputValidHeaders"):
                 height = 220 if op == "setheader" else (120 if key == "Body" else 100)
                 opts += ",use_textarea:true,textarea_height:" + str(height)
                 if key == "Headers":
                     opts += ",disable_expression:true,disable_type_chooser:true,replace_linebreaks:true"
-                elif key == "Body":
+                elif key in ("Body", "Code", "FormFields", "FormBuilder", "CustomPreset"):
                     opts += ",preserve_line_endings:true"
             fields[key] = "<%= _.template($('#input_constructor').html())({" + opts + "}) %>"
             select.append(f'var {var} = GetInputConstructorValue("{key}",loader);')
-            if key == "Match":
-                select.append('if(inCheckMatch && !inMatch.original.length){Invalid(' +
-                              label("Enter the expected text", "Укажите ожидаемый текст ответа") + ');return;}')
-            if key in ("Url", "Method", "Timeout", "Redirects") or (key == "Name" and op != "setheader"):
+            if key in ("Method", "Timeout", "Redirects") or (key == "Name" and op != "setheader") or (key == "Url" and op != "request"):
                 select.append('if(!' + var + '.original.length){Invalid(' +
                               label("Required field", "Обязательное поле") + ' + " ' + key + '");return;}')
+            if key in handlers.CALLBACKS or key == "Code":
+                if key in handlers.CALLBACKS:
+                    select.append('if(' + var + '.original && !/^[a-zA-Z_А-Яа-яЁё][a-zA-Z_А-Яа-яЁё0-9]*$/.test(' +
+                                  var + '.original)){Invalid(' + label("Expected a BAS function name",
+                                  "Укажите имя функции BAS") + ');return;}')
+                args.append(var + ":JSON.stringify(" + var + ".original)")
+                continue
             args.append(var + ":" + var + '.updated || \'""\'')
             expr = "String(<%= " + var + " %>)"
             if key in NUMBERS or key in ("Timeout", "MaxRedirects", "Limit"):
@@ -72,13 +92,37 @@ def generate(folder, profiles):
                 expr = '(' + expr + '.toLowerCase() === "true")'
             if key == "Protocol":
                 expr = '(<%= inHttp3 %> ? "h3" : (<%= inHttp1 %> ? "http1" : ' + expr + '))'
-            if key == "Match":
-                expr = '(<%= inCheckMatch %> ? ' + expr + ' : "")'
+            if key in ("Match", "InputValidCodes", "InputValidHeaders"):
+                expr = '(<%= inCheckMatch %> && <%= in' + VISIBLE[key] + ' %> ? ' + expr + ' : "")'
+                if key == "Match":
+                    payload.append('match:""')
+                    key = "InputValidBody"
+            if key in ("RetryDelay", "ContentLengthLimit", "WaitId", "Index", "CustomPreset", "Profile") and VISIBLE.get(key) in input_keys:
+                expr = '(<%= in' + VISIBLE[key] + ' %> ? ' + expr + ' : ' + ('0' if key in NUMBERS else '""') + ')'
+            if key == "Charset" and op == "request":
+                expr = '(<%= inGetContent %> && (String(<%= inEncoding %>) !== "base64" || <%= inContentAsJson %>) ? ' + expr + ' : "")'
+            if key in ("FormFields", "FormBuilder"):
+                continue
+            if key == "BodyMode":
+                key = "PostMode"
+            if key == "Body" and "BodyMode" in input_keys:
+                expr = '(String(<%= inBodyMode %>) === "pairs" ? String(<%= inFormFields %>) : (String(<%= inBodyMode %>) === "advanced" ? String(<%= inFormBuilder %>) : ' + expr + '))'
             payload.append(key.lower() + ":" + expr)
             if key in ("Profile", "Url", "Name", "Action", "Index", "Snapshot") or (key == "Method" and name == "Request"):
                 preview.append("<prop name='" + key + "' hide_if_value_equals='' />")
 
         if op == "request":
+            for when, en_error, ru_error in [
+                ('!inWaitAsync && !inUrl.original.length', "URL is required", "Укажите URL"),
+                ('inWaitAsync && inAsyncMode', "Select start or wait", "Выберите запуск или ожидание"),
+                ('inCheckMatch && !inCheckResponseBody && !inCheckResponseCode && !inCheckResponseHeaders',
+                 "Choose a response check", "Выберите проверку ответа"),
+                ('inCheckMatch && inCheckResponseBody && !inMatch.original.trim()', "Enter the expected text", "Укажите ожидаемый текст ответа"),
+                ('inCheckMatch && inCheckResponseCode && !inInputValidCodes.original.trim()', "Enter status codes", "Укажите коды ответа"),
+                ('inCheckMatch && inCheckResponseHeaders && !inInputValidHeaders.original.trim()', "Enter expected headers", "Укажите заголовки"),
+                ('inExecuteCallback && !inCode.original.trim()', "Enter callback code", "Введите код обработчика"),
+            ]:
+                select.append('if(' + when + '){Invalid(' + label(en_error, ru_error) + ');return;}')
             select.append("if(inHttp3 && inHttp1){Invalid(" +
                           label("Select only one HTTP version", "Выберите одну версию HTTP") + ");return;}")
         async_call = op in ("request", "updates", "wsopen", "wssend", "wsrecv", "wsclose", "crypt")
@@ -104,6 +148,12 @@ def generate(folder, profiles):
                         " + '(' + JSON.stringify(String(<%= inName %>)) + ',' + JSON.stringify(String(<%= inOrigin %>)) + ')')!")
         if op not in ("request", "wsrecv", "wssend", "wsopen"):
             code.append('if (!_cpResult.ok) { fail(_cpResult.error); }')
+        if op == "request":
+            code = handlers.before() + code + handlers.after()
+        if op == "settings":
+            code.extend(handlers.configure())
+        if op in ("reset", "configure"):
+            code.append('if(typeof _curlproCallbacks !== "undefined"){delete _curlproCallbacks[_cpResult.index];}')
         if op == "tobrowser":
             write_pref = """(function(origin,pref){
                 if(location.origin!==origin)return 'wrong origin';
@@ -118,13 +168,13 @@ def generate(folder, profiles):
             var = "out" + key
             opts = "id:" + js(key) + ",description:" + label(english, russian)
             opts += ',default_variable:"CURLPRO_' + key.upper() + '"'
-            if op == "request" and key in REQUEST_OUTPUTS:
-                opts += ",visible_if_checked:" + js(REQUEST_OUTPUTS[key])
+            opts += visible(key)
+            opts += field_help(op, key, label(english, russian), label)
             fields[key] = "<%= _.template($('#variable_constructor').html())({" + opts + "}) %>"
             value = 'this.$el.find("#' + key + '").val().toUpperCase()'
-            if op == "request" and key in REQUEST_OUTPUTS:
+            if VISIBLE.get(key) in input_keys:
                 # Disabled outputs may contain an empty or unfinished variable name.
-                value = 'in' + REQUEST_OUTPUTS[key] + ' ? ' + value + ' : "CURLPRO_' + key.upper() + '"'
+                value = 'in' + VISIBLE[key] + ' ? ' + value + ' : "CURLPRO_' + key.upper() + '"'
             select.append('var ' + var + ' = ' + value + ';')
             select.append('if(!/^[A-Z0-9_А-ЯЁ]+$/.test(' + var + ')){Invalid(' +
                           label("Invalid variable name", "Неверное имя переменной") + ');return;}')
@@ -133,8 +183,18 @@ def generate(folder, profiles):
             if op == "request" and key in REQUEST_OUTPUTS:
                 control = "in" + REQUEST_OUTPUTS[key]
                 assignment = 'if (String(<%= ' + control + ' %>).toLowerCase() !== "false") { ' + assignment + " }"
+            if op == "request":
+                if key in ("ResultThreadId", "ThreadList"):
+                    assignment = 'if (_cpResult.job) { ' + assignment + ' }'
+                elif key != "Error":
+                    assignment = 'if (!_cpResult.pending) { ' + assignment + ' }'
+            if key in ("PrivateKey", "PublicKey"):
+                assignment = 'if (_cpResult.publickey) { ' + assignment + ' }'
             code.append(assignment)
+        if op == "wssend":
+            code.append('if (<%= inWsSendFailOnError %> && !_cpResult.ok) { fail(_cpResult.error); }')
         if op == "request":
+            code.extend(handlers.finish())
             code.append('if (<%= inFail %> && !_cpResult.ok) { fail(_cpResult.error); }')
             preview.append("<prop name='Status' is_variable='true' show_if='GetStatus:checked' />")
         elif outputs and op not in ("wsopen", "wssend", "client"):
@@ -144,6 +204,7 @@ def generate(folder, profiles):
         label(help_en, help_ru)
         ui.extend(['</div>', '<div class="tooltipinternal">',
                    '<div class="tr tooltip-paragraph-first-fold">' + help_en + '</div>', '</div>',
+                   *preferences(name, fields, label),
                    '''<%= _.template($('#back').html())({action:"executeandadd",visible:true}) %>'''])
         select.extend(["var code = loader.GetAdditionalData() + _.template($('#" + base +
                        "_code').html())({" + ",".join(args) + "});",
@@ -180,7 +241,7 @@ def generate(folder, profiles):
         if method != "GET":
             fields.extend([("Body", "Request body", "Данные запроса", "", []),
                            ("ContentType", "Content-Type", "Content-Type", "application/x-www-form-urlencoded" if method else "",
-                            ["application/x-www-form-urlencoded", "application/json", "text/plain", "application/octet-stream"])])
+                            ["application/x-www-form-urlencoded", "application/json", "multipart/form-data", "text/plain", "application/octet-stream"])])
         fields.extend([("Http3", "Use HTTP/3", "Использовать HTTP/3", "false", []),
                        ("Http1", "Use HTTP/1.1", "Использовать HTTP/1.1", "false", []),
                        ("UseProxy", "Use proxy", "Использовать прокси", "true", []),
@@ -206,16 +267,17 @@ def generate(folder, profiles):
         action(name, en, ru, "request",
                "Returns status 0 and a message on transport errors. HTTP errors keep their status and body.",
                "При ошибке соединения возвращает статус 0 и сообщение. Для HTTP-ошибок сохраняет код и тело ответа.",
-               fields, [("Content", "Response body", "Тело ответа", '_cpResult.body || ""'),
+               fields, [("Content", "Response body", "Тело ответа", '(_cpResult.ok && (_cpResult.parsejson || (<%= inGetContent %> && <%= inContentAsJson %>)) ? JSON.parse(_cpResult.body) : (_cpResult.body || ""))'),
                         ("Status", "HTTP status", "Код HTTP", "_cpResult.status || 0"),
                         ("HeadersJson", "Response headers (JSON)", "Заголовки ответа (JSON)",
-                         "JSON.stringify(_cpResult.headers || {})"),
+                         "JSON.stringify(_cpResult.allheaders || _cpResult.headers || {})"),
                         ("FinalUrl", "Final URL", "Конечный URL", '_cpResult.url || ""'),
                         ("Proto", "Response protocol", "Протокол ответа", '_cpResult.protocol || ""'),
                         ("Error", "Error message", "Текст ошибки", '_cpResult.error || ""')])
 
     action("SetHeader", "Set header", "Установить заголовок", "setheader",
-           "Applies to subsequent requests in this thread.", "Применяется к следующим запросам потока.",
+           "Use one header per line. A colon without a value removes a header. A semicolon sends an empty value.",
+           "По одному заголовку в строке. Двоеточие без значения удаляет заголовок. Точка с запятой отправляет пустое значение.",
            [("Name", "Header name", "Имя заголовка", "", []),
             ("Value", "Header value", "Значение заголовка", "", []),
             ("Headers", "Header list (JSON or lines)", "Список заголовков (JSON или строки)", "", [])])
@@ -242,7 +304,7 @@ def generate(folder, profiles):
            "Start a new session with the selected proxy. Leave empty for direct access.",
            "Создаёт новую сессию с указанным прокси. Пустое поле включает прямое соединение.",
            [("Proxy", "Proxy URL or host and port", "URL прокси или адрес с портом", "", []),
-            ("ProxyType", "Proxy type", "Тип прокси", "auto", ["auto", "http", "https", "socks5"]),
+            ("ProxyType", "Proxy type", "Тип прокси", "auto", ["auto", "http", "https", "socks5", "socks5a", "socks5h"]),
             ("ProxyLogin", "Proxy login", "Логин прокси", "", []),
             ("ProxyPassword", "Proxy password (use a variable)", "Пароль прокси (используйте переменную)", "", [])])
     action("ClientId", "HTTP client index", "Индекс HTTP-клиента", "client",
@@ -306,8 +368,12 @@ def generate(folder, profiles):
                                    ("Frame", "Frame data", "Данные фрейма", '_cpResult.body || ""')])
     action("WebsocketClose", "Close WebSocket", "Закрыть WebSocket", "wsclose",
            "Close the current WebSocket.", "Закрывает WebSocket текущего клиента.")
-    operations = ["sha256", "sha512", "hmac-sha256", "aes-gcm-encrypt", "aes-gcm-decrypt",
-                  "rsa-oaep-encrypt", "rsa-oaep-decrypt", "hkdf-sha256", "base64-encode", "base64-decode", "random-32"]
+    hashes = ["sha256", "sha224", "sha384", "sha512", "sha3-256", "sha3-512"]
+    operations = hashes + ["hmac-" + h for h in hashes] + [
+        "aes-gcm-encrypt", "aes-gcm-decrypt", "rsa-oaep-encrypt", "rsa-oaep-decrypt",
+        "rsa-generate", "rsa-pss-sign", "rsa-pss-verify", "ed25519-generate", "ed25519-sign", "ed25519-verify",
+        "hkdf-sha256", "hkdf-sha512", "pbkdf2-sha256", "pbkdf2-sha512", "base64-encode", "base64-decode",
+        "random-32", "random-bytes", "random-string", "uuid-v4", "convert"]
     action("Crypt", "Cryptographic operations", "Криптографические операции", "crypt",
            "UTF-8 input or Base64 ciphertext. Supply keys using local variables. See the README for formats.",
            "Ввод в UTF-8 или шифротекст Base64. Передавайте ключи через переменные. Форматы описаны в README.",
