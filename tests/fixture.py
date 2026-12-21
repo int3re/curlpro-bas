@@ -8,8 +8,12 @@ from aiohttp import web
 
 async def handler(request):
     if request.path == "/ws":
-        ws = web.WebSocketResponse()
+        if request.query.get("verify") and request.headers.get("X-Test") != "socket":
+            raise web.HTTPBadRequest()
+        ws = web.WebSocketResponse(protocols=("echo",))
         await ws.prepare(request)
+        if request.query.get("verify"):
+            await ws.send_str(ws.ws_protocol or "missing")
         async for message in ws:
             if message.type == web.WSMsgType.TEXT:
                 await ws.send_str(message.data)
@@ -22,6 +26,9 @@ async def handler(request):
         <p>curlPro BAS local fixture</p>""")
     if request.path == "/redirect":
         raise web.HTTPFound(location="/hello")
+    if request.path == "/cached":
+        return web.Response(text=request.headers.get("X-Test", "unset"),
+                            headers={"Cache-Control": "public, max-age=300"})
     if request.path == "/echo":
         return web.Response(body=await request.read(), content_type="application/octet-stream")
     if request.path == "/multipart":

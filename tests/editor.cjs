@@ -46,8 +46,33 @@ for (const action of manifest.actions) {
     values[field.id] = field;
     if (depth === 0 && !field.id.endsWith("WindowHeight")) primary.push(field.id);
   };
-  _.template(read(action.interface))({});
+  const form = _.template(read(action.interface))({});
   assert.equal(depth, 0);
+  if (values.SaveOutputs || values.SaveDetails) {
+    const key = values.SaveOutputs ? "SaveOutputs" : "SaveDetails";
+    assert.equal(values[key].checked, false);
+    // On edit, BAS restores saved values after rendering. An older block
+    // has no opt-in flag and must keep writing to its original variables.
+    const saved = global.record;
+    const old = {};
+    global.record = field => {old[field.id] = field;};
+    global._GobalModel = {attributes:{isedit:true}};
+    _.template(read(action.interface))({});
+    delete global._GobalModel;
+    global.record = saved;
+    assert.equal(old[key].checked, true);
+  }
+  if (values.SaveOutputs && !values.Profile) {
+    assert.equal((form.match(/data-cp-tab="/g) || []).length, 4);
+    assert.match(form, /data-cp-search/);
+    assert.match(form, /data-cp-update/);
+    assert.ok(form.includes(manifest.major_version + "." + manifest.minor_version));
+    const core = fs.readFileSync(path.join(__dirname, "../go.mod"), "utf8").match(/github.com\/curlpro\/curlpro v([\d.]+)/)[1];
+    assert.ok(form.includes(core));
+    for (const f of Object.values(values).filter(f => f.default_variable)) {
+      assert.equal(f.visible_if_checked, "SaveOutputs");
+    }
+  }
   if (values.GetContent) {
     assert.equal(values.Status.default_variable, "SAVED_STATUS");
     assert.equal(values.Content.default_variable, "SAVED_CONTENT");
@@ -55,6 +80,8 @@ for (const action of manifest.actions) {
     assert.equal(values.GetContent.checked, false);
     assert.equal(values.GetStatus.checked, true);
     assert.equal(values.GetHeaders.checked, false);
+    assert.equal(values.SaveDetails.checked, false);
+    values.SaveDetails.checked = true;
     assert.equal(values.ConnectTimeout.value_number, 5);
     assert.equal(values.ResponseTimeout.value_number, 60);
     assert.equal(values.Headers.use_textarea, true);
@@ -64,8 +91,17 @@ for (const action of manifest.actions) {
     values.Fail.checked = false;
   }
   if (action.name === "CurlPro_Proxy") assert.deepEqual(primary, ["Proxy", "ProxyType", "ProxyLogin", "ProxyPassword"]);
-  if (action.name === "CurlPro_Content") assert.deepEqual(primary, ["ParseJson", "Content", "Charset"]);
+  if (action.name === "CurlPro_Content") assert.deepEqual(primary, ["ParseJson", "Content", "Charset", "LogOnly"]);
   if (action.name === "CurlPro_Settings") {
+    assert.match(form, /data-cp-option/);
+    assert.match(form, /CpDeviceList/);
+    assert.equal((form.match(/data-cp-group="/g) || []).length, 11);
+    assert.equal(values.InsecureSkipVerify.checked, false);
+    assert.equal(values.CacheEnabled.checked, false);
+    assert.equal(values.TrustEnv.checked, false);
+    assert.equal(values.Cookies.checked, true);
+    assert.equal(values.Resume.checked, true);
+    assert.equal(values.CoreRetries.value_number, 0);
     assert.equal(values.DebugCharLimit.value_number, 10000);
     assert.equal(values.UseKeepAlive.checked, false);
     assert.equal(values.SelectedProfile.default_variable, "IMPERSONATE");
@@ -75,7 +111,7 @@ for (const action of manifest.actions) {
     assert.equal(values.Client.default_variable, "CURRENT_HTTPCLIENT_INDEX");
   }
   if (action.name === "CurlPro_GetHeader") {
-    assert.deepEqual(primary, ["Name", "HeaderId", "Header"]);
+    assert.deepEqual(primary, ["Name", "HeaderId", "Header", "LogOnly"]);
     assert.equal(values.HeaderId.value_number, -1);
     assert.equal(values.HeaderId.min_number, -1);
   }
@@ -109,9 +145,11 @@ for (const action of manifest.actions) {
     Invalid: msg => assert.fail(msg),
     GetInputConstructorValue: id => {
       if (values.WaitAsync?.checked) {
-        assert(!["Method", "Url", "Body", "Headers", "FormFields", "FormBuilder", "FilePath"].includes(id),
+        assert(!["Method", "Url", "Body", "Headers", "FormFields", "FormBuilder", "FilePath", "LocalAddress", "CacheMode"].includes(id),
           "Resolved request input while waiting: " + id);
       }
+      if (values.CacheEnabled && !values.CacheEnabled.checked) assert(!["CacheDir","CacheMiB"].includes(id));
+      if (values.InheritLimits?.checked) assert(!["ConnectTimeout", "ResponseTimeout", "IdleTimeout", "TotalTimeout", "RedirectLimit"].includes(id));
       const value = inputs[id] || values[id].value_string || String(values[id].value_number ?? "");
       return {original: value, updated: JSON.stringify(value)};
     },
@@ -146,6 +184,16 @@ for (const action of manifest.actions) {
     if (input.op === "configure") {
       assert.equal(input.timeout, 30);
       assert.equal(input.redirects, true);
+    }
+    if (input.op === "settings") {
+      assert.equal(input.cacheenabled, false);
+      assert.equal(input.sessionprotocol, "auto");
+      assert.equal(input.cookies, true);
+      assert.equal(input.expectcontinuetimeout, 0);
+      assert.equal(input.cachemib, 0);
+      assert.equal(input.responsetimeout, 0);
+      assert.equal(input.insecureskipverify, false);
+      assert.equal(input.saveoutputs, undefined);
     }
     if (input.op === "request" && input.waitasync) {
       assert.equal(input.url, undefined);
@@ -187,6 +235,23 @@ for (const action of manifest.actions) {
   // BAS adds ! to suspend an async call. The test callback replies synchronously.
   const source = script.replace(/\)!\s*\n/g, ");\n");
   vm.runInNewContext(source, runtime);
+  if (values.SaveOutputs) {
+    assert.doesNotMatch(source, /VAR_\w+\s*=/);
+    values.SaveOutputs.checked = true;
+    vm.runInNewContext(select, editor);
+    for (const f of Object.values(values).filter(f => f.default_variable)) {
+      assert.ok(script.includes("VAR_" + f.default_variable + " ="));
+    }
+  }
+  if (values.LogOnly) {
+    values.LogOnly.checked = true;
+    vm.runInNewContext(select, editor);
+    assert.doesNotMatch(script, /VAR_\w+\s*=/);
+    let logged = false;
+    runtime.log = () => {logged = true;};
+    vm.runInNewContext(script, runtime);
+    assert.ok(logged);
+  }
   if (action.name === "CurlPro_RestoreBrowserCookies") assert.equal(pageResult, "ok");
   if (values.Status && values.Url) {
     assert.equal(runtime.VAR_SAVED_STATUS, 201);
@@ -197,6 +262,12 @@ for (const action of manifest.actions) {
     assert.equal(runtime.VAR_SAVED_STATUS, 0);
     assert.equal(runtime.VAR_SAVED_CONTENT, "");
     assert.equal(runtime.VAR_CURLPRO_ERROR, "timeout");
+    values.InheritLimits.checked = true;
+    values.SaveDetails.checked = false;
+    vm.runInNewContext(select, editor);
+    assert.doesNotMatch(script, /VAR_CURLPRO_(ERROR|PROTO|FINALURL)\s*=/);
+    values.InheritLimits.checked = false;
+    values.SaveDetails.checked = true;
     values.WaitAsync.checked = true;
     values.ThreadList.default_variable = "PENDING_IDS";
     values.ResultThreadId.default_variable = "DONE_ID";

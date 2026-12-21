@@ -18,8 +18,18 @@
         exclusive("Http3", "Http1");
         exclusive("AsyncMode", "WaitAsync");
         exclusive("WaitAsync", "AsyncMode");
+        if (control("LogOnly").length) {
+            control("LogOnly").on("change", function () {
+                root.find("[data-cp-destination]").toggle(!this.checked);
+            }).trigger("change");
+        }
 
         if (control("ThreadList").length) {
+            if (control("InheritLimits").length) {
+                control("InheritLimits").on("change", function () {
+                    root.toggleClass("cp-inherit", this.checked);
+                }).trigger("change");
+            }
             var jobs = root.find("[data-cp-jobs]");
             function jobOutputs() {
                 var waiting = control("WaitAsync").prop("checked");
@@ -76,7 +86,7 @@
         });
         Object.keys(config.numbers).forEach(function (id) {
             register(id, "int", function (v) {
-                if (id === "HeaderId" && v === "-1") return true;
+                if ((id === "HeaderId" || id === "ExpectContinueTimeout") && v === "-1") return true;
                 if (id === "RandomMin" || id === "RandomMax") {
                     return typeof v === "string" && /^-?\d{1,16}$/.test(v) && Math.abs(Number(v)) <= config.numbers[id];
                 }

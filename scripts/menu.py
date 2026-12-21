@@ -1,0 +1,108 @@
+"""Offline information shown by the toolbox, independent of the worker thread."""
+from html import escape
+import json
+from pathlib import Path
+
+TABS = {
+    "version": ("Overview", "Обзор"),
+    "profiles": ("Profiles", "Профили"),
+    "examples": ("Examples", "Примеры"),
+    "updates": ("Updates", "Обновления"),
+}
+REPO = "https://github.com/int3re/curlpro-bas"
+
+
+def toolbar(name, op, label, build, script):
+    if op not in (*TABS, "settings", "configure"):
+        return []
+    version, core, profiles, devices = build
+    def tr(en, ru):
+        return "<%= " + label(en, ru) + " %>"
+
+    def btn(text, attrs):
+        return f'<button type="button" {attrs}>{text}</button>'
+
+    def field(key, text):
+        return f'<input type="search" data-cp-{key} placeholder="{text}" aria-label="{text}" autocomplete="off">'
+
+    def copy(value):
+        return btn(tr("Copy", "Копировать"), f'data-cp-copy="{escape(value)}"')
+
+    styles = Path(__file__).with_name("menu.css").read_text(encoding="utf-8")
+    rows = ["<style>" + styles + "</style>", '<div class="cp-menu">']
+    if op in TABS:
+        rows.append('<nav>')
+        for key, title in TABS.items():
+            pressed = str(key == op).lower()
+            rows.append(btn(tr(*title), f'data-cp-tab="{key}" aria-pressed="{pressed}"'))
+        rows.append("</nav>")
+
+        def panel(key):
+            hidden = "" if op == key else " hidden"
+            rows.append(f'<div class="cp-panel" data-cp-panel="{key}"{hidden}>')
+
+        panel("version")
+        rows.append('<div class="cp-metrics">')
+        for title, number, tab in [
+            (tr("BAS module", "Модуль BAS"), version, "updates"),
+            (tr("curlPro core", "Ядро curlPro"), core, "updates"),
+            (tr("Built-in profiles", "Встроенные профили"), str(len(profiles)), "profiles"),
+        ]:
+            rows.append(btn(f'<span>{title}</span><strong>{escape(number)}</strong>', f'data-cp-go="{tab}"'))
+        rows.append('</div><div class="cp-line"><span>' + tr("Build information", "Сведения о сборке") + '</span>' +
+                    copy(f"CurlPro BAS {version} · curlPro {core} · {len(profiles)}") + '</div></div>')
+        panel("examples")
+        for title, text, sample in [
+            (tr("GET request", "Get запрос"), tr("Paste into the URL field and enable Save body.", "Вставьте в поле Url и отметьте «Тело ответа»."), "https://example.com/"),
+            (tr("POST with JSON", "Post запрос с JSON"), tr("Set Content-Type to application/json. Paste into Request data.", "Выберите application/json и вставьте в «Данные запроса»."), '{"message":"Hello","id":1}'),
+            (tr("Request headers", "Заголовки запроса"), tr("Paste into the headers editor.", "Вставьте в редактор заголовков."), "Accept: application/json\nAccept-Language: ru"),
+            (tr("Custom settings", "Пользовательские настройки"), tr("Paste into Settings → Custom settings.", "Вставьте в «Настройки» → «Пользовательские настройки»."), '{"Timeout":45,"MaxRedirects":5,"UseKeepAlive":true}'),
+        ]:
+            rows.append(f'<details><summary>{title}</summary><p>{text}</p><div class="cp-line"><code>{escape(sample)}</code>{copy(sample)}</div></details>')
+        rows.append(f'<div class="cp-line"><span>{REPO}</span>{copy(REPO)}</div></div>')
+        panel("updates")
+        rows.append(f'<div class="cp-line"><strong>CurlPro BAS {version}</strong>' +
+                    btn(tr("Check GitHub", "Проверить на GitHub"), "data-cp-update") + '</div>')
+        rows.append('<p data-cp-release role="status">' + tr("Query the latest public release. No files are changed.",
+                    "Проверка покажет последнюю опубликованную версию. Файлы останутся без изменений.") + '</p>')
+        url = REPO + "/releases/latest"
+        rows.append(f'<div class="cp-line"><span>{url}</span>{copy(url)}</div></div>')
+        panel("profiles")
+    else:
+        if op == "settings":
+            rows.append('<div class="cp-line">' + field("option", tr("Find a setting, e.g. DNS, cache or HTTP/3", "Найти настройку, например DNS, кэш или HTTP/3")) +
+                        btn(tr("Expand all", "Развернуть всё"), 'data-cp-expand aria-expanded="false"') + '</div>')
+            rows.append('<small data-cp-empty hidden>' + tr("No matching settings", "Настройки не найдены") + '</small>')
+        rows.append('<details data-cp-picker><summary>' + tr("Select a profile", "Выбрать профиль") + f' · {len(profiles)}</summary>')
+    rows.append('<div class="cp-line">' + field("search", tr("Browser, version or system", "Браузер, версия или система")) +
+                f'<span data-cp-count role="status">{len(profiles)}</span></div>')
+    rows.append('<div class="cp-filters">')
+    for text in ("", "Windows", "macOS", "Linux", "Android", "iOS", "iPadOS"):
+        rows.append(btn(text or tr("All", "Все"), 'data-cp-platform="' + text.lower() + '" aria-pressed="' + str(not text).lower() + '"'))
+    rows.append('</div><div class="cp-choices" data-cp-list></div>')
+    rows.append('</div>' if op in TABS else '</details>')
+    rows.append('<div role="status" data-cp-note hidden></div></div>')
+    words = {
+        "copied": ("Copied", "Скопировано"),
+        "copy": ("Copy", "Копировать"),
+        "choose": ("Select", "Выбрать"),
+        "none": ("No profiles found", "Профили не найдены"),
+        "loading": ("Checking…", "Проверяю…"),
+        "newer": ("Update available", "Доступно обновление"),
+        "latest": ("Latest release", "Последний релиз"),
+        "error": ("Cannot reach GitHub. Run the Check for updates action in BAS.", "Не удалось связаться с GitHub. Выполните действие «Проверить обновления» в BAS."),
+        "collapse": ("Collapse all", "Свернуть всё"),
+        "expand": ("Expand all", "Развернуть всё"),
+        "default": ("Profile default", "По умолчанию"),
+        "random": ("Random device", "Случайное устройство"),
+        "manual": ("Manual value", "Вручную"),
+    }
+    options = dict(name=name, version=version, profiles=profiles, picker=op not in TABS)
+    if op == "settings":
+        options["devices"] = devices
+    options["words"] = {key: pair[0] for key, pair in words.items()}
+    for pair in words.values():
+        label(*pair)
+    data = json.dumps(options, separators=(",", ":")).replace("<", r"\u003c").replace(">", r"\u003e")
+    rows.append(script("form_menu.js", data))
+    return rows

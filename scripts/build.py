@@ -57,16 +57,37 @@ def profiles():
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir()
-    names = []
+    records = {}
     for path in sorted((lib / "profiles").glob("*.json")):
-        name = json.loads(path.read_bytes())["name"]
-        if not re.fullmatch(r"[a-zA-Z0-9._-]+", name):
+        record = json.loads(path.read_bytes())
+        name = record["name"]
+        if not re.fullmatch(r"[a-zA-Z0-9._-]+", name) or name in records:
             raise ValueError(f"Unexpected profile name {name!r}")
-        names.append(name)
+        records[name] = record
         shutil.copyfile(path, dest / path.name)
-    if DEFAULT not in names or len(set(names)) != len(names):
+    if DEFAULT not in records:
         raise ValueError("Invalid profile set")
-    return lib, version, sorted(names)
+    return lib, version, sorted(records), device_catalog(records)
+
+
+def device_catalog(records):
+    # Match the core's based_on rules. An explicit [] clears inherited devices.
+    # Share identical lists across profiles to keep the toolbox template small.
+    groups, indexes = {}, {}
+    for name in sorted(records):
+        source, seen = name, set()
+        while source:
+            if source not in records or source in seen:
+                raise ValueError(f"Invalid profile inheritance for {name}")
+            seen.add(source)
+            row = records[source]
+            if row.get("devices") is not None:
+                devices = tuple(d["name"] for d in row["devices"])
+                if devices:
+                    indexes[name] = groups.setdefault(devices, len(groups))
+                break
+            source = row.get("based_on")
+    return dict(index=indexes, groups=list(groups))
 
 
 def licenses(lib):
@@ -84,9 +105,9 @@ def licenses(lib):
             f.write(f"\n----- {name} -----\n{path.read_text(encoding='utf-8')}\n")
 
 
-def manifest(names):
+def manifest(names, core, devices):
     major, minor = map(int, VERSION.split("."))
-    actions, localize = generate(MODULE / "internal", names)
+    actions, localize = generate(MODULE / "internal", names, VERSION, core.removeprefix("v"), devices)
     dll = dict(name="curlprobas", filename32="", filename64="curlpro_bas64.dll",
                startdllfunction="StartDll", enddllfunction="EndDll",
                startthreadfunction="StartThread", endthreadfunction="EndThread",
@@ -112,13 +133,13 @@ def main():
         raise RuntimeError("The BAS module requires Windows x64")
     if not re.fullmatch(r"[1-9][0-9]*\.(0|[1-9][0-9]*)", VERSION):
         raise ValueError("Expected BAS version major.minor")
-    lib, core, names = profiles()
+    lib, core, names, devices = profiles()
     print(f"CurlPro BAS {VERSION}, curlPro {core}, {len(names)} profiles", flush=True)
     subprocess.run(["go", "mod", "verify"], check=True)
     if MODULE.exists():
         shutil.rmtree(MODULE)
     MODULE.mkdir(parents=True)
-    manifest(names)
+    manifest(names, core, devices)
     licenses(lib)
     subprocess.run(["go", "build", "-tags", "nofoxio", "-trimpath", "-buildvcs=false",
                     "-buildmode=c-shared", "-ldflags", f"-s -w -X main.version={VERSION}",

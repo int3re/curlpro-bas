@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/http"
+	"net/url"
 	"time"
 
 	cp "github.com/curlpro/curlpro"
@@ -30,7 +32,41 @@ func (v *client) websocket(ctx context.Context, c command) (result, error) {
 	d := time.Duration(c.Timeout) * time.Second
 	if c.Op == "wsopen" {
 		proxy := v.config.Proxy
-		ws, err := v.session.DialWebSocket(c.URL, cp.WebSocketOptions{Context: ctx, Timeout: d, MaxMessageSize: 16 << 20, Proxy: &proxy})
+		if c.MaxMessageSize < 0 || c.MaxMessageSize > 64 || c.ConnectTimeout < 0 || c.ConnectTimeout > 3600 {
+			return nil, errors.New("invalid WebSocket connection timeout or message size")
+		}
+		if c.MaxMessageSize == 0 {
+			c.MaxMessageSize = 16
+		}
+		if c.WsDirect {
+			proxy = ""
+		} else if c.WsProxy != "" {
+			proxy = c.WsProxy
+		} else if proxy == "" && v.config.TrustEnv {
+			u, err := url.Parse(c.URL)
+			if err != nil {
+				return nil, errors.New("invalid WebSocket URL")
+			}
+			if u.Scheme == "wss" {
+				u.Scheme = "https"
+			} else {
+				u.Scheme = "http"
+			}
+			route, err := http.ProxyFromEnvironment(&http.Request{URL: u})
+			if err != nil {
+				return nil, errors.New("invalid proxy environment settings")
+			}
+			if route != nil {
+				proxy = route.String()
+			}
+		}
+		headers, suppress, err := headerEdits(c.WsHeaders)
+		if err != nil || len(suppress) != 0 {
+			return nil, errors.New("expected WebSocket headers with values")
+		}
+		ws, err := v.session.DialWebSocket(c.URL, cp.WebSocketOptions{Context: ctx, Timeout: d,
+			ConnectTimeout: time.Duration(c.ConnectTimeout) * time.Second, MaxMessageSize: int64(c.MaxMessageSize) << 20,
+			Headers: headers, Subprotocols: optionList(c.Subprotocols), Proxy: &proxy})
 		if err != nil {
 			return nil, err
 		}

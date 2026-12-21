@@ -14,6 +14,7 @@ import (
 )
 
 type settingsFields struct {
+	coreFields
 	ClientCert, ClientKey, CACert           string
 	PreferredDNS, DNSOverHTTPS, IPVersion   string
 	UseKeepAlive, UseChromeHints            *bool
@@ -28,6 +29,8 @@ type settingsFields struct {
 // Persist an allow-list of ordinary session options. A preset can never select
 // a proxy, point to a key, write a log or import another file.
 type profileSettings struct {
+	tuningFields
+	ResponseTimeout                              int
 	Profile, IPVersion                           string
 	Timeout, ConnectTimeout, MaxRedirects, Limit int
 	DefaultHeaders, Redirects, UseKeepAlive      *bool
@@ -36,6 +39,7 @@ type profileSettings struct {
 
 func profileOf(c command) profileSettings {
 	return profileSettings{
+		tuningFields: c.tuningFields, ResponseTimeout: c.ResponseTimeout,
 		Profile: c.Profile, IPVersion: c.IPVersion, Timeout: c.Timeout, ConnectTimeout: c.ConnectTimeout,
 		MaxRedirects: c.MaxRedirects, Limit: c.Limit, DefaultHeaders: c.DefaultHeaders,
 		Redirects: c.Redirects, UseKeepAlive: c.UseKeepAlive, UseChromeHints: c.UseChromeHints,
@@ -59,6 +63,7 @@ func overlayPreset(c *command, data []byte) error {
 		return invalid
 	}
 	c.Profile, c.IPVersion, c.Timeout, c.ConnectTimeout = p.Profile, p.IPVersion, p.Timeout, p.ConnectTimeout
+	c.tuningFields, c.ResponseTimeout = p.tuningFields, p.ResponseTimeout
 	c.MaxRedirects, c.Limit, c.DefaultHeaders, c.Redirects, c.UseKeepAlive = p.MaxRedirects, p.Limit, p.DefaultHeaders, p.Redirects, p.UseKeepAlive
 	if p.UseChromeHints != nil && (c.UseChromeHints == nil || *c.UseChromeHints) {
 		c.UseChromeHints = p.UseChromeHints
@@ -163,6 +168,9 @@ func prepareSettings(c *command) error {
 }
 
 func newConfiguredSession(c command, o cp.Options) (*cp.Session, error) {
+	if err := c.applyCore(&o); err != nil {
+		return nil, err
+	}
 	o.ClientCert, o.ClientKey, o.CACert = c.ClientCert, c.ClientKey, c.CACert
 	o.IPVersion = c.IPVersion
 	o.DNS = c.PreferredDNS

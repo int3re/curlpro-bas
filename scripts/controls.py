@@ -1,5 +1,8 @@
 """Additional form controls. Keep the IDs used by saved actions stable."""
 
+import options
+from menu import TABS
+
 
 def field(key, en, ru, value="", choices=()):
     return key, en, ru, value, choices
@@ -11,6 +14,18 @@ def check(key, en, ru, value=False):
 
 def extend(op, inputs, outputs):
     fields, results = list(inputs), list(outputs)
+    fields.extend(options.controls(op))
+    if op in TABS or op == "settings":
+        titles = {
+            "version": ("Save versions and count to variables", "Записать версии и число профилей в переменные"),
+            "profiles": ("Save all profiles to a variable", "Записать полный список профилей в переменную"),
+            "examples": ("Save example and link to variables", "Записать пример и ссылку в переменные"),
+            "updates": ("Save update status to variables", "Записать результат проверки обновлений в переменные"),
+            "settings": ("Save selected profile to a variable", "Записать выбранный профиль в переменную"),
+        }
+        fields.append(check("SaveOutputs", *titles[op]))
+    if op in ("client", "url", "getstatus", "content", "getheaders", "getheader", "error", "waserror"):
+        fields.append(check("LogOnly", "Show in BAS log instead of saving", "Показать в журнале BAS без записи в переменную"))
     if op == "settings":
         fields.extend([
             check("UsePreset", "Use a browser preset", "Использовать пресет для имитации браузера", True),
@@ -39,6 +54,7 @@ def extend(op, inputs, outputs):
         ])
         results.append(("SelectedProfile", "Selected preset", "Выбранный профиль", "_cpResult.profile"))
     if op == "request":
+        fields.append(check("SaveDetails", "Save final URL, protocol and error", "Записать конечный URL, протокол и ошибку"))
         if any(f[0] == "Body" for f in inputs):
             fields.extend([
                 field("BodyMode", "Body mode", "Режим данных", "raw"),

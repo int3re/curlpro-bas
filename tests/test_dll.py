@@ -153,6 +153,24 @@ class ModuleTests(unittest.TestCase):
         for profile in names:
             self.run_op("configure", profile=profile)
 
+    def test_interactive_menu(self):
+        module = ROOT / "dist/CurlPro"
+        data = self.run_op("version")
+        profiles = sorted(self.run_op("profiles")["profiles"])
+        for action in ("Version", "Profiles", "Examples", "CheckUpdates", "Settings", "Configure"):
+            source = (module / f"internal/CurlPro_{action}_interface.js").read_text(encoding="utf-8")
+            start = source.index('{"name":"' + action + '","version":')
+            menu, _ = json.JSONDecoder().raw_decode(source[start:])
+            self.assertEqual(menu["version"], data["module"])
+            self.assertEqual(menu["profiles"], profiles)
+            if not menu["picker"]:
+                self.assertIn(f'<strong>{data["core"]}</strong>', source)
+                self.assertIn(f'<strong>{data["count"]}</strong>', source)
+            if action == "Settings":
+                catalog = menu["devices"]
+                for name, index in catalog["index"].items():
+                    self.run_op("settings", profile=name, device=catalog["groups"][index][0])
+
     def test_http_and_redirects(self):
         response = self.get("/redirect", protocol="http1")
         self.assertEqual(response["status"], 200)

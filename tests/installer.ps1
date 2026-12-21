@@ -22,6 +22,19 @@ try {
     if (-not (Test-Path -LiteralPath $meta)) { throw 'Installation failed' }
     & $installer @opts
     if (Get-ChildItem $bas -Filter 'CurlPro-backup-*') { throw 'Reinstalled the same version' }
+    $marker = Join-Path $dest 'local-build.txt'
+    Set-Content -LiteralPath $marker -Value 'preview'
+    & $installer @opts -Reinstall -CheckOnly
+    if (-not (Test-Path -LiteralPath $marker)) { throw 'CheckOnly replaced installed files' }
+    & $installer @opts -Reinstall
+    $backup = @(Get-ChildItem -LiteralPath $bas -Directory -Filter "CurlPro-backup-$version-*")
+    if ($backup.Count -ne 1 -or (Test-Path -LiteralPath $marker) -or
+        -not (Test-Path -LiteralPath (Join-Path $backup[0].FullName 'local-build.txt'))) {
+        throw 'Same-version replacement did not preserve the previous build in the backup'
+    }
+    '{"name":"CurlPro","developer_name":"int3re","major_version":9999,"minor_version":1}' | Set-Content $meta
+    & $installer @opts -Reinstall
+    if ((Get-Content $meta -Raw | ConvertFrom-Json).major_version -ne 9999) { throw 'Allowed a downgrade' }
     '{"name":"CurlPro","developer_name":"int3re","major_version":0,"minor_version":1}' | Set-Content $meta
     & $installer @opts
     if (-not (Get-ChildItem $bas -Filter 'CurlPro-backup-0.1-*')) { throw 'Missing backup' }

@@ -4,7 +4,8 @@ param(
     [string]$BasPath,
     [Parameter(ParameterSetName='Local', Mandatory)][string]$ArchivePath,
     [Parameter(ParameterSetName='Local', Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$SHA256,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$Reinstall
 )
 $ErrorActionPreference = 'Stop'
 if (-not $BasPath) {
@@ -35,7 +36,7 @@ if ($PSCmdlet.ParameterSetName -eq 'GitHub') {
     $release = Invoke-RestMethod 'https://api.github.com/repos/int3re/curlpro-bas/releases/latest'
     if ($release.tag_name -notmatch '^v(\d+\.\d+)\.0$') { throw 'Unexpected release tag.' }
     $latest = [version]$Matches[1]
-    if ($latest -le $current -or $CheckOnly) {
+    if ($CheckOnly -or $latest -lt $current -or ($latest -eq $current -and -not $Reinstall)) {
         Write-Output "CurlPro BAS installed $current, latest $latest"
         return
     }
@@ -78,7 +79,7 @@ try {
     if ($latest -and $version -ne $latest) { throw 'Version mismatch.' }
     if (-not (Test-Path -LiteralPath (Join-Path $new 'curlpro_bas64.dll') -PathType Leaf)) { throw 'Missing DLL.' }
     if ($version -ge [version]'1.1' -and -not (Test-Path -LiteralPath (Join-Path $new 'curlpro_core64.dll') -PathType Leaf)) { throw 'Missing core DLL.' }
-    if ($version -le $current -or $CheckOnly) {
+    if ($CheckOnly -or $version -lt $current -or ($version -eq $current -and -not $Reinstall)) {
         Write-Output "CurlPro BAS installed $current, archive $version"
         return
     }

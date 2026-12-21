@@ -36,6 +36,7 @@ var profiles = sync.OnceValues(func() ([]string, error) {
 })
 
 type command struct {
+	overrideFields
 	requestFields
 	settingsFields
 	transformFields
@@ -116,7 +117,6 @@ func (v *client) configure(c command) error {
 	if c.Redirects != nil {
 		o.FollowRedirects = *c.Redirects
 	}
-	o.TrustEnv = false
 	o.Proxy = c.Proxy
 	if c.MaxRedirects < 0 || c.MaxRedirects > 100 || c.Limit < 0 || c.Limit > 64 || c.ConnectTimeout < 0 || c.ConnectTimeout > 3600 {
 		return errors.New("invalid session limit")
@@ -141,7 +141,7 @@ func (v *client) configure(c command) error {
 	v.close()
 	v.session = next
 	c.ProfileFilePath = ""
-	v.config = command{settingsFields: c.settingsFields, Profile: c.Profile, Timeout: c.Timeout, Redirects: c.Redirects, Proxy: c.Proxy,
+	v.config = command{settingsFields: c.settingsFields, Profile: c.Profile, Timeout: c.Timeout, Redirects: c.Redirects, Proxy: c.Proxy, ResponseTimeout: c.ResponseTimeout,
 		DefaultHeaders: c.DefaultHeaders, MaxRedirects: c.MaxRedirects, ConnectTimeout: c.ConnectTimeout, Limit: c.Limit}
 	return nil
 }
@@ -214,6 +214,7 @@ func (v *client) execute(ctx context.Context, c command) (result, error) {
 		// New requests and socket handshakes take a snapshot of this route.
 		// Keep the current session, pending jobs and open WebSocket intact.
 		v.config.Proxy = address
+		v.config.TrustEnv = false // an explicit reset always selects a direct connection
 		return result{}, nil
 	case "seterror":
 		v.message = c.Text
@@ -323,13 +324,19 @@ func (t *client) request(ctx context.Context, c command) (result, error) {
 	// A non-nil empty override also clears a proxy set at session creation.
 	proxy := t.config.Proxy
 	r := cp.Request{Method: strings.ToUpper(strings.TrimSpace(c.Method)), URL: c.URL, Ctx: ctx, Protocol: c.Protocol, Proxy: &proxy}
+	if t.config.TrustEnv && proxy == "" {
+		r.Proxy = nil
+	}
 	switch r.Method {
 	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
 	default:
 		return nil, errors.New("unsupported HTTP method")
 	}
-	if r.Protocol == "auto" {
-		r.Protocol = ""
+	if r.Protocol == "auto" || r.Protocol == "" {
+		r.Protocol = t.config.SessionProtocol
+		if r.Protocol == "auto" {
+			r.Protocol = ""
+		}
 	}
 	switch r.Protocol {
 	case "", cp.ProtoHTTP1, cp.ProtoH2, cp.ProtoH3:
@@ -345,6 +352,19 @@ func (t *client) request(ctx context.Context, c command) (result, error) {
 	t.config.applyHintPrivacy(&r)
 	if err := applyRequestOptions(&r, c); err != nil {
 		return nil, err
+	}
+	// BAS's default UseCookies means "use the client's jar if present".
+	// The core treats an explicit true without a jar as a configuration error.
+	if t.config.Cookies != nil && !*t.config.Cookies {
+		r.Cookies = nil
+	}
+	if err := c.requestOverrides(&r); err != nil {
+		return nil, err
+	}
+	// The BAS validation loop owns retries when explicitly enabled. Never
+	// multiply its attempt count by the session's transport retry count.
+	if c.Attempts > 1 && t.config.CoreRetries > 0 {
+		r.Retry = &cp.RetryPolicy{}
 	}
 	return t.sendRequest(r, c)
 }

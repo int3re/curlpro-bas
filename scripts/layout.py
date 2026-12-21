@@ -3,11 +3,15 @@
 import json
 from pathlib import Path
 
+import options
+from menu import toolbar
+
 from builder_layout import builder_script
 from crypto_layout import crypto_fields
 
 
-REQUEST_OUTPUTS = {"Content": "GetContent", "Status": "GetStatus", "HeadersJson": "GetHeaders"}
+REQUEST_OUTPUTS = {"Content": "GetContent", "Status": "GetStatus", "HeadersJson": "GetHeaders",
+                   "FinalUrl": "SaveDetails", "Proto": "SaveDetails", "Error": "SaveDetails"}
 INLINE = set("""
     Http3 Http1 UseProxy Follow UseCookies UseHeaders UseGlobalCallbacks
     ContentNotEmpty ContentAsJson CheckResponseCode NotContainsCode CheckResponseBody
@@ -15,12 +19,14 @@ INLINE = set("""
     LogRetryErrors EnableDelay LogAddThreadSuccess LogAddThreadError
     UsePreset CustomPresetEnabled DebugModeInput DebugModeResult
 """.split())
-CHECKS = set(REQUEST_OUTPUTS.values()) | INLINE | set("""
+CHECKS = set(REQUEST_OUTPUTS.values()) | INLINE | options.CHECKS | set("""
+    SaveOutputs LogOnly
     ParseJson ParseAsJson CheckMatch GetAllRedirectHeaders DelayPow AsyncMode WaitAsync
     ExecuteCallback DefaultHeaders UseChromeHints DebugMode DebugOnlyErrors DebugIgnoreConnectionErrors
     DebugToLog UseKeepAlive SetClientIndex WsSendFailOnError
 """.split())
 NUMBERS = {
+    **options.NUMBERS,
     "ConnectTimeout": 3600, "ResponseTimeout": 3600, "Attempts": 10, "RetryDelay": 60000,
     "ContentLengthLimit": 64 * 1024 * 1024, "DebugCharLimit": 10000,
     "Index": 15, "HeaderId": 2147483647,
@@ -30,6 +36,7 @@ NUMBERS = {
 }
 PAIRS = {"Method", "Url", "ConnectTimeout", "ResponseTimeout", "Attempts", "ActionName"}
 VISIBLE = {
+    "CacheMiB": "CacheEnabled", "CacheDir": "CacheEnabled",
     **REQUEST_OUTPUTS,
     "ContentNotEmpty": "GetContent", "ContentAsJson": "GetContent",
     "Charset": "GetContent", "ContentLengthLimit": "GetContent",
@@ -51,20 +58,13 @@ SECTIONS = {
         ("Session", "Connection settings", "Настройки соединения", "Proxy Timeout ConnectTimeout"),
         ("Extra", "Advanced", "Дополнительно", "Redirects MaxRedirects Limit DefaultHeaders"),
     ],
-    "settings": [
-        ("Cert", "Client certificates (mTLS)", "Настройка клиентских сертификатов (mTLS)", "ClientCert ClientKey CACert"),
-        ("Persistent", "Create or switch to a persistent profile", "Создать или переключиться на постоянный профиль", "ProfileFilePath"),
-        ("Dns", "DNS settings", "Настройки DNS", "PreferredDNS DNSOverHTTPS IPVersion"),
-        ("Debug", "Debugging", "Отладка", "DebugMode DebugModeInput DebugModeResult DebugOnlyErrors DebugIgnoreConnectionErrors DebugCharLimit DebugToLog DebugFilePath"),
-        ("Options", "Other options", "Другие опции", "UseKeepAlive Redirects MaxRedirects Limit Proxy Timeout ConnectTimeout GlobalBefore GlobalAfter GlobalError"),
-    ],
+    "settings": [(group, en, ru, " ".join(row[0] for row in entries))
+                 for group, en, ru, entries in options.SESSION],
     "setheader": [("Single", "Single header", "Один заголовок", "Name Value")],
-    "wsopen": [("Extra", "Connection options", "Параметры подключения", "Timeout WsOk Error")],
+    "wsopen": [("Extra", "Connection options", "Параметры подключения", "Timeout ConnectTimeout MaxMessageSize WsHeaders Subprotocols WsProxy WsDirect WsOk Error")],
     "wssend": [("Extra", "Send options", "Параметры отправки", "Timeout WsOk Error")],
     "wsrecv": [("Extra", "On error", "При ошибке", "Error")],
     "restorecookies": [("Extra", "Restore mode", "Режим загрузки", "Mode")],
-    "updates": [("Details", "Output variables", "Переменные результата", "Available Latest Link")],
-    "examples": [("Details", "Output variables", "Переменные результата", "Example Docs")],
     "savecookies": [("Extra", "Snapshot name", "Имя снимка", "Snapshot")],
 }
 
@@ -84,8 +84,9 @@ def form_script(filename, options):
             + source + "(" + options + ");\n} %>")
 
 
-def arrange(name, op, fields, label):
+def arrange(name, op, fields, label, build):
     rows = [f'<div class="clearfix" id="CpForm{name}" data-cp-editor>']
+    rows.extend(toolbar(name, op, label, build, form_script))
     if "Headers" in fields:
         rows.append("""<style>
         [data-cp-editor] textarea.cp-lined {
@@ -108,6 +109,7 @@ def arrange(name, op, fields, label):
         [data-cp-editor] .toolbox-section-heading:hover {background:#e9edf0!important}
         [data-cp-editor] .toolbox-section-heading small {font-size:11px;color:#36799a}
         [data-cp-editor].cp-waiting [data-cp-send-only] {display:none!important}
+        [data-cp-editor].cp-inherit [data-cp-limit] {display:none!important}
         [data-cp-editor]:not(.cp-waiting) [data-cp-wait-only] {display:none!important}
         [data-cp-editor] [data-preserve-id="Status"] > .col-xs-12 {padding-left:25px}
         [data-cp-editor] [data-preserve-id="Profile"] > .col-xs-12 {padding-left:25px}
@@ -132,6 +134,8 @@ def arrange(name, op, fields, label):
             # BAS checkbox_inline ignores visible_if_checked, unlike checkbox.
             if key in INLINE and VISIBLE.get(key) in fields:
                 field = f'<span data-visible-if-checked="{VISIBLE[key]}">{field}</span>'
+            if op == "request" and key in ("Follow", "TotalTimeout", "IdleTimeout", "RedirectLimit"):
+                field = f'<span data-cp-limit>{field}</span>'
             if op == "request" and key in ("UseCookies", "UseHeaders", "Rollback", "BeforeRequestFunctionName",
                                           "Protocol", "GetAllRedirectHeaders"):
                 field = f'<span data-cp-send-only>{field}</span>'
@@ -210,6 +214,12 @@ def arrange(name, op, fields, label):
             rows.append('</span>')
         place("ContentType")
 
+    if "SaveOutputs" in fields:
+        output_keys = [key for key, widget in fields.items() if "#variable_constructor" in widget]
+        output_widgets = [remaining.pop(key) for key in ["SaveOutputs", *output_keys]]
+    if "LogOnly" in fields:
+        result = next(key for key, widget in fields.items() if "#variable_constructor" in widget)
+        remaining[result] = '<div data-cp-destination>' + remaining[result] + '</div>'
     if op == "request":
         begin("Request", "Request", "Запрос", True)
         wait_hint = label("Collect a background result. The request will not be sent again.",
@@ -226,7 +236,9 @@ def arrange(name, op, fields, label):
         rows.append(f'<div class="text-danger col-xs-12" data-cp-paste-error role="status" hidden><%= {paste_error} %></div>')
         place("Headers")
         body()
+        rows.append('<div data-cp-limit>')
         pair("ConnectTimeout", "ResponseTimeout")
+        rows.append('</div>')
         place("FilePath")
         rows.append('</div>')
         end()
@@ -236,6 +248,7 @@ def arrange(name, op, fields, label):
         flags("ContentNotEmpty ContentAsJson")
         rows.append('</div>')
         place("Content Charset ContentLengthLimit GetHeaders GetAllRedirectHeaders HeadersJson")
+        place("SaveDetails FinalUrl Proto Error")
         rows.append('<div data-cp-send-only class="clearfix">')
         place("CheckMatch")
         rows.append('<span data-visible-if-checked="CheckMatch">')
@@ -266,10 +279,15 @@ def arrange(name, op, fields, label):
         begin("Script", "JavaScript", "JavaScript")
         place("ExecuteCallback Code")
         end()
+        rows.append('<div data-cp-send-only class="clearfix">')
+        begin("Transport", "Connection, cache and page settings", "Соединение, кэш и настройки страницы")
+        place(" ".join(row[0] for row in options.REQUEST))
+        end()
+        rows.append('</div>')
         if remaining:
             rows.append('<details style="clear:both;margin:4px 15px"><summary style="cursor:pointer;font-size:12px">'
                         f'<%= {label("Additional CurlPro options", "Дополнительно для CurlPro")} %></summary>')
-            place("Protocol Encoding FinalUrl Proto Error")
+            place("Protocol Encoding")
             rows.append('<div style="clear:both"></div></details>')
     if op == "settings":
         flags("UsePreset CustomPresetEnabled")
@@ -300,15 +318,26 @@ def arrange(name, op, fields, label):
             # The multiline editor is sufficient for a new block. Do not lose
             # legacy single-header values (including expressions) when editing.
             rows.append('<div data-cp-single>')
+        if op == "settings":
+            rows.append(f'<div class="clearfix" data-cp-group="{section} {en} {keys}">')
         begin(section, en, ru)
+        if section == "Device":
+            title = label("Devices for the selected profile", "Устройства выбранного профиля")
+            rows.append(f'<div class="cp-devices" hidden><label for="CpDeviceList"><%= {title} %></label>'
+                        '<select class="form-control" id="CpDeviceList"></select></div>')
+            rows.append('<div data-cp-manual class="clearfix">')
+            place("Device")
+            rows.append('</div>')
         if section == "Debug":
             place("DebugMode")
             flags("DebugModeInput DebugModeResult")
         place(keys)
         end()
-        if section == "Single":
+        if section == "Single" or op == "settings":
             rows.append('</div>')
     place("SelectedProfile Result")
+    if "SaveOutputs" in fields:
+        rows.extend(output_widgets)
     if remaining:
         raise ValueError(f"{name} has unplaced controls {remaining.keys()}")
     # BAS saves these alongside the action, independent of the user's local defaults.
@@ -340,7 +369,8 @@ def arrange(name, op, fields, label):
 
 def preferences(name, fields, label):
     """Provide safe per-action defaults. Persist control values only from explicit lists."""
-    checks = sorted(CHECKS.intersection(fields))
+    checks = sorted(CHECKS.intersection(fields) - {"InsecureSkipVerify", "LogOnly", "TrustEnv",
+                                                   "DisableSameSite", "DisablePreflight"})
     numbers = {key: limit for key, limit in NUMBERS.items() if key in fields}
     if name == "WebsocketRecv":
         numbers["Timeout"] = 3600
@@ -349,12 +379,12 @@ def preferences(name, fields, label):
                "KeyEncoding", "ProxyType", "Method", "ContentType", "Mode", "IPVersion", "Profile",
                "Action", "Redirects", "HashAlgorithm", "SignatureEncoding", "KeyFormat",
                "UUIDNamespace", "SaltEncoding", "InfoEncoding"}
-    allowed = sorted(choices.intersection(fields))
+    allowed = sorted((choices | options.CHOICES).intersection(fields) - {"PostQuantum"})
     editors = [key for key, widget in fields.items() if "use_textarea:true" in widget]
     if not (checks or numbers or variables or allowed or editors):
         return []
 
-    options = dict(name=name, checks=checks, numbers=numbers, variables=variables, choices=allowed, editors=editors)
+    config = dict(name=name, checks=checks, numbers=numbers, variables=variables, choices=allowed, editors=editors)
     rows = [f'<div id="CpDefaults{name}" style="display:flex;flex-wrap:wrap;clear:both;gap:5px 16px;margin:0 15px 12px">']
     for action, en, ru, hint_en, hint_ru in [
         ("save", "Save as default settings", "Сохранить как настройки по умолчанию",
@@ -375,5 +405,5 @@ def preferences(name, fields, label):
     ]:
         rows.append(f'<span role="status" data-cp-status="{status}" hidden><%= {label(en, ru)} %></span>')
     rows.append('</div>')
-    rows.append(form_script("form_preferences.js", json.dumps(options, separators=(",", ":"))))
+    rows.append(form_script("form_preferences.js", json.dumps(config, separators=(",", ":"))))
     return rows

@@ -54,7 +54,7 @@ function action(suffix, args={}, check="true", reportName=suffix) {
   _.template(read(action.interface))({});
   for(const [key,f] of Object.entries(fields)){
     if(typeof f.checked==="boolean") {
-      const checked = String(args[key]??f.checked)==="true";
+      const checked = String(args[key] ?? (key === "SaveOutputs" || key === "SaveDetails" || f.checked)) === "true";
       params.push({id:key,type:"check",data:checked});
       values["in"+key]=checked;
     } else if (f.default_selector === "int") {
@@ -276,6 +276,23 @@ action("Content",{ParseJson:true},"@CONTENT.items.length === 3","ReadJsonAgain")
 action("Get",{...collect,WaitId:"900000"},'@STATUS === 0 && !!@ERROR',"UnknownJob");
 action("Content",{ParseJson:true},'@CONTENT.message === "Привет"',"PreserveLastBody");
 action("GetStatus",{},"@STATUS === 200","PreserveLastStatus");
+// 1.6. Keep Menu and LogOnly independent of the variable-based actions above.
+action("Version",{SaveOutputs:false},"true","MenuWithoutVariables");
+action("Settings", {SaveOutputs:false,Profile:"chrome-158-windows",SessionProtocol:"http1",
+  CacheEnabled:true,CacheMiB:4,UseKeepAlive:true,MaxIdleConns:3,IdleConnTimeout:5,
+  ConnectTimeout:4,ResponseTimeout:4,IdleTimeout:5,Redirects:"false",Cookies:false,
+  DisableAltSvc:true,LocalAddress:"127.0.0.1"},'@SELECTEDPROFILE.length > 0',"ClientOptions");
+action("Get",{Url:base+"/redirect",InheritLimits:true},"@STATUS === 302","InheritRedirectPolicy");
+action("GetStatus",{LogOnly:true},"@STATUS === 302","StatusInLog");
+action("Get",{Url:base+"/set",SaveDetails:false},"@STATUS === 200","NoDetails");
+action("Get",{Url:base+"/check"},'@CONTENT === "none"',"NoCookieJar");
+action("Get",{Url:base+"/cached",Headers:"X-Test: original"},'@CONTENT === "original"',"CacheStore");
+action("Get",{Url:base+"/cached",Headers:"X-Test: changed"},'@CONTENT === "original"',"CacheHit");
+action("Get",{Url:base+"/cached",Headers:"X-Test: changed",CacheMode:"no-store"},'@CONTENT === "changed"',"CacheOverride");
+action("WebsocketOpen",{Url:"ws://127.0.0.1:18762/ws?verify=1",WsHeaders:"X-Test: socket",
+  Subprotocols:"echo",ConnectTimeout:3,WsDirect:true,MaxMessageSize:1},"@WSOK","SocketOptions");
+action("WebsocketRecv",{},'@WSOK && @FRAME === "echo"',"SocketNegotiation");
+action("WebsocketClose",{},"true","SocketDone");
 // Record mode retains the client between runs. Clear the intentional unknown
 // job error only after checking that it did not erase the previous response.
 action("Reset", {}, "true", "FinalReset");
@@ -293,7 +310,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 259) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 283) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -315,6 +332,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 130 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 142 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

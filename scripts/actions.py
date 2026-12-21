@@ -3,6 +3,8 @@
 import json
 
 import handlers
+from options import CHECKS as CORE_CHECKS
+from menu import TABS
 from controls import extend
 from form_hints import MORE, field_help
 from layout import CHECKS, INLINE, NUMBERS, PAIRS, REQUEST_OUTPUTS, VISIBLE, arrange, preferences
@@ -29,7 +31,7 @@ def js(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def generate(folder, profiles):
+def generate(folder, profiles, version, core, devices):
     folder.mkdir()
     actions, localize = [], {}
 
@@ -40,7 +42,10 @@ def generate(folder, profiles):
     def action(name, en, ru, op, help_en, help_ru, inputs=(), outputs=()):
         inputs, outputs = extend(op, inputs, outputs)
         input_keys = {i[0] for i in inputs}
+        output_keys = {i[0] for i in outputs}
         def visible(key):
+            if "SaveOutputs" in input_keys and key in output_keys:
+                return ',visible_if_checked:"SaveOutputs"'
             return (",visible_if_checked:" + js(VISIBLE[key])
                     if VISIBLE.get(key) in input_keys else "")
         base = "CurlPro_" + name
@@ -50,22 +55,27 @@ def generate(folder, profiles):
         payload = ['op:' + js(op)]
         if op == "request":
             select.append('var inWaitAsync = $("#WaitAsync").is(":checked");')
+            select.append('var inInheritLimits = $("#InheritLimits").is(":checked");')
 
         for key, english, russian, default, choices in inputs:
             opts = "id:" + js(key) + ",description:" + label(english, russian)
             opts += ',default_selector:"string",disable_int:true,value_string:' + js(default)
             var = "in" + key
             if key in CHECKS:
+                # BAS restores the saved checkbox after rendering. Old actions do
+                # not have it, so they keep writing to their original variables.
+                if key in ("SaveOutputs", "SaveDetails"):
+                    default = '(typeof _GobalModel!=="undefined" && !!(_GobalModel.attributes && _GobalModel.attributes.isedit))'
                 options = "id:" + js(key) + ",title:" + label(english, russian) + ",checked:" + default + visible(key)
                 options += field_help(op, key, label(english, russian), label)
                 widget = "checkbox_inline" if key in INLINE else "checkbox"
                 fields[key] = "<%= _.template($('#" + widget + "').html())({" + options + "}) %>"
-                if key != "WaitAsync":
+                if key not in ("WaitAsync", "InheritLimits"):
                     select.append('var ' + var + ' = $("#' + key + '").is(":checked");')
                 args.append(var + ":" + var)
                 if op == "content" and key == "ParseJson":
                     payload.append("contentasjson:<%= inParseJson %>")
-                if key in ("DefaultHeaders", "UseChromeHints", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
+                if key in CORE_CHECKS or key in ("DefaultHeaders", "UseChromeHints", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
                            "ContentNotEmpty", "ContentAsJson", "GetAllRedirectHeaders", "DelayPow", "LogRetryErrors",
                            "NotContainsCode", "NotContainsBodyText", "NotContainsHeadersText", "AsyncMode", "WaitAsync",
                            "UseKeepAlive", "DebugMode", "DebugModeInput", "DebugModeResult", "DebugToLog",
@@ -75,7 +85,7 @@ def generate(folder, profiles):
                 continue
             if key in NUMBERS or (key == "Timeout" and op == "wsrecv"):
                 maximum = NUMBERS.get(key, 3600)
-                minimum = {"HeaderId": -1, "Timeout": 1, "Attempts": 1}.get(key, 0)
+                minimum = {"HeaderId": -1, "ExpectContinueTimeout": -1, "Timeout": 1, "Attempts": 1}.get(key, 0)
                 if key in ("RandomMin", "RandomMax"):
                     minimum = -maximum
                 # Preserve the string selector on controls used by projects before 1.4.
@@ -94,14 +104,14 @@ def generate(folder, profiles):
                 opts += ",variants:" + js(choices) + ",variants_are_text:true"
             if key == "Code":
                 opts += ",disable_type_chooser:true"
-            if key in ("Body", "Headers", "Key", "Code", "FormFields", "FormBuilder", "CustomPreset", "InputValidHeaders"):
+            if key in ("Body", "Headers", "Key", "Code", "FormFields", "FormBuilder", "CustomPreset", "InputValidHeaders", "Devices", "Resolve", "WsHeaders"):
                 height = 120 if key == "Body" or key == "Headers" and name == "Post" else 100
                 if op == "setheader":
                     height = 267
                 opts += ",use_textarea:true,textarea_height:" + str(height)
                 if key == "Headers":
                     opts += ",disable_expression:true,disable_type_chooser:true,replace_linebreaks:true"
-                elif key in ("Body", "Code", "FormFields", "FormBuilder", "CustomPreset"):
+                elif key in ("Body", "Code", "FormFields", "FormBuilder", "CustomPreset", "Devices", "Resolve", "WsHeaders"):
                     opts += ",preserve_line_endings:true"
             fields[key] = "<%= _.template($('#input_constructor').html())({" + opts + "}) %>"
             # A wait action has no outgoing request. Do not resolve stale BAS
@@ -109,6 +119,10 @@ def generate(folder, profiles):
             read = f'GetInputConstructorValue("{key}",loader)'
             if op == "request" and key not in WAIT_INPUTS and key not in WAIT_HANDLERS:
                 read = 'inWaitAsync ? {original:""} : ' + read
+                if key in ("ConnectTimeout", "ResponseTimeout", "TotalTimeout", "IdleTimeout", "RedirectLimit"):
+                    read = 'inInheritLimits ? {original:""} : ' + read
+            if key in ("CacheDir", "CacheMiB"):
+                read = 'inCacheEnabled ? ' + read + ' : {original:""}'
             select.append(f'var {var} = {read};')
             if key in ("Method", "Timeout", "Redirects") or (key == "Name" and op != "setheader") or (key == "Url" and op != "request"):
                 required = "!inWaitAsync && " if op == "request" else ""
@@ -201,6 +215,10 @@ def generate(folder, profiles):
             code.append('log("CurlPro " + _cpResult.latest + "  " + _cpResult.link);')
         if op == "examples":
             code.append('log(_cpResult.text + "  " + _cpResult.link);')
+        if op == "version":
+            code.append('log("CurlPro BAS " + _cpResult.module + " · curlPro " + _cpResult.core + " · " + _cpResult.count);')
+        if op == "profiles":
+            code.append('log("CurlPro · " + (_cpResult.profiles || []).length);')
         if op in ("reset", "configure"):
             code.append('if(typeof _curlproCallbacks !== "undefined"){delete _curlproCallbacks[_cpResult.index];}')
         if op == "tobrowser":
@@ -228,6 +246,10 @@ def generate(folder, profiles):
             opts += help_text
             fields[key] = "<%= _.template($('#variable_constructor').html())({" + opts + "}) %>"
             value = 'this.$el.find("#' + key + '").val().toUpperCase()'
+            if "SaveOutputs" in input_keys:
+                value = 'inSaveOutputs ? ' + value + ' : ' + js(default_name)
+            if "LogOnly" in input_keys:
+                value = 'inLogOnly ? ' + js(default_name) + ' : ' + value
             if VISIBLE.get(key) in input_keys or key in ("ResultThreadId", "ThreadList"):
                 # Disabled outputs may contain an empty or unfinished variable name.
                 enabled = "in" + VISIBLE[key] if key in VISIBLE else "(inAsyncMode || inWaitAsync)"
@@ -242,9 +264,15 @@ def generate(folder, profiles):
                           label("Invalid variable name", "Неверное имя переменной") + ');return;}')
             args.append(var + ':"VAR_" + ' + var)
             assignment = "<%= " + var + " %> = " + expr + ";"
+            if "SaveOutputs" in input_keys:
+                assignment = '<% if (inSaveOutputs) { %>' + assignment + '<% } %>'
+            if "LogOnly" in input_keys:
+                assignment = ('<% if (inLogOnly) { %>var _cpPreview = ' + expr +
+                              '; log(typeof _cpPreview === "string" ? _cpPreview : JSON.stringify(_cpPreview));' +
+                              '<% } else { %>' + assignment + '<% } %>')
             if op == "request" and key in REQUEST_OUTPUTS:
                 control = "in" + REQUEST_OUTPUTS[key]
-                assignment = 'if (String(<%= ' + control + ' %>).toLowerCase() !== "false") { ' + assignment + " }"
+                assignment = '<% if (' + control + ') { %>' + assignment + '<% } %>'
             if op == "request":
                 if key in ("ResultThreadId", "ThreadList"):
                     assignment = 'if (_cpResult.job) { ' + assignment + ' }'
@@ -259,18 +287,22 @@ def generate(folder, profiles):
             code.extend(handlers.finish())
             code.append('if (<%= inFail %> && !_cpResult.ok) { fail(_cpResult.error); }')
             preview.append("<prop name='Status' is_variable='true' show_if='GetStatus:checked' />")
-        elif outputs and op not in ("wsopen", "wssend", "client"):
+        elif op in TABS:
+            preview.append("<prop name='" + outputs[0][0] + "' is_variable='true' show_if='SaveOutputs:checked' />")
+        elif outputs and op not in ("wsopen", "wssend", "client", "settings"):
             preview.append("<prop name='" + outputs[0][0] + "' is_variable='true' />")
 
-        ui.extend(arrange(name, op, fields, label))
-        ui.extend(['</div>', '<div class="tooltipinternal">'])
-        for i, (en_text, ru_text) in enumerate([(help_en, help_ru), *MORE.get(op, [])]):
-            label(en_text, ru_text)
-            fold = "first-fold" if i < 4 else "fold"
-            ui.append(f'<div class="tr tooltip-paragraph-{fold}">{en_text}</div>')
-        ui.extend(['</div>',
-                   *preferences(name, fields, label),
-                   '''<%= _.template($('#back').html())({action:"executeandadd",visible:true}) %>'''])
+        ui.extend(arrange(name, op, fields, label, (version, core, profiles, devices)))
+        ui.append('</div>')
+        if op not in TABS:
+            ui.append('<div class="tooltipinternal">')
+            for i, (en_text, ru_text) in enumerate([(help_en, help_ru), *MORE.get(op, [])]):
+                label(en_text, ru_text)
+                fold = "first-fold" if i < 4 else "fold"
+                ui.append(f'<div class="tr tooltip-paragraph-{fold}">{en_text}</div>')
+            ui.append('</div>')
+            ui.extend(preferences(name, fields, label))
+        ui.append('''<%= _.template($('#back').html())({action:"executeandadd",visible:true}) %>''')
         select.extend(["var code = loader.GetAdditionalData() + _.template($('#" + base +
                        "_code').html())({" + ",".join(args) + "});",
                        "code = Normalize(code,0);",
@@ -285,8 +317,8 @@ def generate(folder, profiles):
     for action_id, en, ru in (("Configure", "Select profile", "Выбрать профиль"),
                               ("Settings", "Settings", "Настройки")):
         action(action_id, en, ru, action_id.lower(),
-           "Starts a fresh session in this thread. An empty proxy uses a direct connection.",
-           "Создаёт новую сессию для текущего потока. Пустое поле прокси означает прямое соединение.",
+           "Starts a fresh session in this thread. By default an empty proxy uses a direct connection.",
+           "Создаёт новую сессию для текущего потока. По умолчанию пустое поле прокси означает прямое соединение.",
            [("Profile", "curlPro profile", "Версия браузера для имитации", DEFAULT, profiles),
             ("Proxy", "Proxy URL (optional)", "URL прокси (необязательно)", "", []),
             ("Timeout", "Timeout in seconds (1–3600)", "Тайм-аут в секундах (1–3600)", "30", []),
