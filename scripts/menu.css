@@ -2,6 +2,9 @@
 .cp-menu [hidden],[data-cp-group][hidden]{display:none!important}
 .cp-menu nav,.cp-menu .cp-filters,.cp-menu .cp-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .cp-menu .cp-line{justify-content:space-between;margin:8px 0;overflow-wrap:anywhere}
+.cp-menu .cp-random-line{justify-content:flex-start;gap:10px}
+.cp-menu .cp-random-line span{color:var(--cp-muted);flex:1 1 200px}
+.cp-action .cp-random [data-cp-group^="Device "]{display:none!important}
 .cp-menu button,.cp-menu input[type=search]{border:1px solid #d2deea;border-radius:4px;background:white;color:#21476b;font:inherit;line-height:18px;padding:6px 12px}
 .cp-menu button:hover,.cp-menu button:focus-visible,.cp-menu summary:hover{border-color:#81a9d2;background:#f0f6ff}
 .cp-menu button[aria-pressed=true]{background:#295a8c;color:white;border-color:#295a8c}

@@ -79,6 +79,7 @@ try {
     if ($latest -and $version -ne $latest) { throw 'Version mismatch.' }
     if (-not (Test-Path -LiteralPath (Join-Path $new 'curlpro_bas64.dll') -PathType Leaf)) { throw 'Missing DLL.' }
     if ($version -ge [version]'1.1' -and -not (Test-Path -LiteralPath (Join-Path $new 'curlpro_core64.dll') -PathType Leaf)) { throw 'Missing core DLL.' }
+    if ($version -ge [version]'1.7' -and -not (Test-Path -LiteralPath (Join-Path $new 'curlpro_panel64.dll') -PathType Leaf)) { throw 'Missing HTTP panel DLL.' }
     if ($CheckOnly -or $version -lt $current -or ($version -eq $current -and -not $Reinstall)) {
         Write-Output "CurlPro BAS installed $current, archive $version"
         return

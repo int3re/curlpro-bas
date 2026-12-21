@@ -12,6 +12,7 @@ import zipfile
 import zlib
 
 from actions import DEFAULT, generate
+import panel_build
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
@@ -101,6 +102,10 @@ def licenses(lib):
         if path not in (lib, ROOT):
             files.extend((path.name, p) for p in sorted(path.glob("LICENSE*")) if p.is_file())
     with (MODULE / "THIRD_PARTY.txt").open("w", encoding="utf-8") as f:
+        f.write("\n----- Qt 5.6.0 (headers, dynamic linking to Studio Qt) -----\n")
+        f.write("Copyright (C) The Qt Company Ltd and other contributors\n" + panel_build.URL + "\n")
+        with zipfile.ZipFile(panel_build.ARCHIVE) as qt:
+            f.write(qt.read(panel_build.BASE + "/LICENSE.LGPLv21").decode("utf-8"))
         for name, path in files:
             f.write(f"\n----- {name} -----\n{path.read_text(encoding='utf-8')}\n")
 
@@ -140,13 +145,14 @@ def main():
         shutil.rmtree(MODULE)
     MODULE.mkdir(parents=True)
     manifest(names, core, devices)
-    licenses(lib)
     subprocess.run(["go", "build", "-tags", "nofoxio", "-trimpath", "-buildvcs=false",
                     "-buildmode=c-shared", "-ldflags", f"-s -w -X main.version={VERSION}",
                     "-o", str(MODULE / "curlpro_core64.dll"), "."], check=True)
     (MODULE / "curlpro_core64.h").unlink()
     subprocess.run([go("env", "CC"), "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", "-s", "-shared",
                     "bridge/bas.c", "-o", str(MODULE / "curlpro_bas64.dll")], check=True)
+    panel_build.build(ROOT / "bridge/panel.cpp", MODULE / "curlpro_panel64.dll")
+    licenses(lib)
     archive = DIST / f"CurlPro-BAS-{VERSION}.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for file in sorted(MODULE.rglob("*")):

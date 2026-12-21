@@ -116,20 +116,20 @@
     function numberLines(field) {
         var gutter = document.createElement("span");
         gutter.setAttribute("aria-hidden", "true");
-        gutter.style.cssText = "position:absolute;top:1px;left:1px;width:38px;padding-right:6px;text-align:right;overflow:hidden;pointer-events:none;z-index:4;white-space:pre;color:#4794bc;font:11px/15px Consolas,monospace";
+        gutter.style.cssText = "position:absolute;top:1px;left:1px;width:32px;padding:5px 7px 0 0;text-align:right;overflow:hidden;pointer-events:none;z-index:4;white-space:pre;background:#f1f6f9;color:#526c7c;font:12px/17px Consolas,monospace";
         field.classList.add("cp-lined");
-        field.style.cssText += ";font:11px/15px Consolas,monospace;padding:0 6px 0 40px;white-space:pre;overflow:auto";
+        field.style.cssText += ";font:12px/17px Consolas,monospace;padding:5px 7px 5px 41px;white-space:pre;overflow:auto";
         field.parentNode.appendChild(gutter);
         function update() {
             if (!field.clientHeight) return;
-            var first = Math.floor(field.scrollTop / 15);
-            var count = Math.ceil(field.clientHeight / 15) + 1;
+            var first = Math.floor(field.scrollTop / 17);
+            var count = Math.ceil(field.clientHeight / 17) + 1;
             var text = field.value || (config.name === "SetHeader" ? field.placeholder : "");
             var lines = [], total = text.split("\n").length;
             for (var i = first + 1; i <= Math.min(total, first + count); ++i) lines.push(i);
             gutter.style.height = field.clientHeight + "px";
             gutter.textContent = lines.join("\n");
-            gutter.scrollTop = field.scrollTop % 15;
+            gutter.scrollTop = field.scrollTop % 17;
         }
         $(field).on("input change scroll focus", update);
         if (typeof ResizeObserver !== "undefined") new ResizeObserver(update).observe(field);

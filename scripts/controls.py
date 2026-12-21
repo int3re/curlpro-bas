@@ -54,7 +54,7 @@ def extend(op, inputs, outputs):
         ])
         results.append(("SelectedProfile", "Selected preset", "Выбранный профиль", "_cpResult.profile"))
     if op == "request":
-        fields.append(check("SaveDetails", "Save final URL, protocol and error", "Записать конечный URL, протокол и ошибку"))
+        fields.append(check("SaveDetails", "Save final URL, protocol and error", "URL, протокол и ошибка"))
         if any(f[0] == "Body" for f in inputs):
             fields.extend([
                 field("BodyMode", "Body mode", "Режим данных", "raw"),
@@ -62,7 +62,7 @@ def extend(op, inputs, outputs):
                 field("FormBuilder", "JSON object or array of fields", "JSON-объект или массив полей"),
             ])
         fields.extend([
-            check("UseGlobalCallbacks", "Use global handlers", "Использовать глобальные обработчики", True),
+            check("UseGlobalCallbacks", "Global handlers", "Глобальные обработчики", True),
             check("ContentNotEmpty", "Require non-empty body", "Тело не должно быть пустым"),
             check("ContentAsJson", "Parse JSON", "Парсить как JSON"),
             field("Charset", "Encoding", "Кодировка", "auto", ["auto", "utf-8", "windows-1251", "base64"]),

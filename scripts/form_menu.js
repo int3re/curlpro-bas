@@ -77,14 +77,11 @@
                 fill();
             };
         });
-        list.onclick = function (e) {
-            var b = e.target.closest("button[data-cp-name]");
-            if (!b) return;
-            var name = b.dataset.cpName;
-            if (!config.picker) return copy(name);
+        var random = one("random"), manualProfile = "";
+        function choose(name) {
             var profile = $(root).find("#Profile");
-            if (config.devices && !$(root).find("#Devices").val().trim()) {
-                var previous = config.devices.groups[config.devices.index[profile.val()]] || [];
+            if (name !== "random" && config.devices && !$(root).find("#Devices").val().trim()) {
+                var previous = config.devices.groups[config.devices.index[manualProfile || profile.val()]] || [];
                 var next = config.devices.groups[config.devices.index[name]] || [];
                 var device = $(root).find("#Device");
                 if ((previous.indexOf(device.val()) >= 0 && next.indexOf(device.val()) < 0) ||
@@ -96,8 +93,31 @@
             profile.closest(".input-group").find("a.string").first().trigger("click");
             profile.val(name).trigger("input").trigger("change");
             one("picker").open = false;
-            note(name);
+            note(name === "random" ? "" : name);
+        }
+        list.onclick = function (e) {
+            var b = e.target.closest("button[data-cp-name]");
+            if (!b) return;
+            if (!config.picker) return copy(b.dataset.cpName);
+            choose(b.dataset.cpName);
         };
+        if (random) {
+            var input = $(root).find("#Profile"), preset = $(root).find("#UsePreset");
+            function syncRandom() {
+                var value = input.val();
+                var active = (!preset.length || preset.is(":checked")) && value === "random";
+                if (config.profiles.indexOf(value) !== -1) manualProfile = value;
+                random.setAttribute("aria-pressed", String(active));
+                root.classList.toggle("cp-random", active);
+            }
+            input.on("input change", syncRandom);
+            preset.on("change", syncRandom);
+            random.onclick = function () {
+                choose(this.getAttribute("aria-pressed") === "true" ?
+                    (manualProfile || input.prop("defaultValue") || config.profiles[0]) : "random");
+            };
+            syncRandom();
+        }
         // Build the long list only when it is visible.
         if (one("picker")) one("picker").ontoggle = function () { if (this.open) fill(); };
         else {

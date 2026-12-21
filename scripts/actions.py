@@ -3,6 +3,7 @@
 import json
 
 import handlers
+import presentation
 from options import CHECKS as CORE_CHECKS
 from menu import TABS
 from controls import extend
@@ -49,10 +50,12 @@ def generate(folder, profiles, version, core, devices):
             return (",visible_if_checked:" + js(VISIBLE[key])
                     if VISIBLE.get(key) in input_keys else "")
         base = "CurlPro_" + name
-        ui = ['<div class="container-fluid">']
+        ui = ['<div class="container-fluid cp-action">']
         fields = {}
         select, args, preview = [], [], []
         payload = ['op:' + js(op)]
+        if op in ("request", "wsopen", "updates"):
+            payload.append('panel:typeof ScriptWorker!=="undefined" && typeof ScriptWorker.GetIsRecord==="function" && !!ScriptWorker.GetIsRecord()')
         if op == "request":
             select.append('var inWaitAsync = $("#WaitAsync").is(":checked");')
             select.append('var inInheritLimits = $("#InheritLimits").is(":checked");')
@@ -123,6 +126,8 @@ def generate(folder, profiles, version, core, devices):
                     read = 'inInheritLimits ? {original:""} : ' + read
             if key in ("CacheDir", "CacheMiB"):
                 read = 'inCacheEnabled ? ' + read + ' : {original:""}'
+            if key in ("Device", "Devices"):
+                read = '$("#UsePreset").is(":checked") && inProfile.updated === \'"random"\' ? {original:""} : ' + read
             select.append(f'var {var} = {read};')
             if key in ("Method", "Timeout", "Redirects") or (key == "Name" and op != "setheader") or (key == "Url" and op != "request"):
                 required = "!inWaitAsync && " if op == "request" else ""
@@ -211,6 +216,8 @@ def generate(folder, profiles, version, core, devices):
             code = handlers.before() + code + handlers.after()
         if op == "settings":
             code.extend(handlers.configure())
+        if op in ("configure", "settings"):
+            code.append('if (_cpResult.random) { log("CurlPro · " + _cpResult.profile + " · " + _cpResult.device); }')
         if op == "updates":
             code.append('log("CurlPro " + _cpResult.latest + "  " + _cpResult.link);')
         if op == "examples":
@@ -234,8 +241,8 @@ def generate(folder, profiles, version, core, devices):
         for key, english, russian, expr in outputs:
             var = "out" + key
             default_name = ACTION_OUTPUTS.get(name, {}).get(key, SAVED.get(key, "CURLPRO_" + key.upper()))
-            if (key in SAVED and key not in ("ResultThreadId", "ThreadList")) or len(outputs) == 1 or key == "Frame":
-                english, russian = "Variable to save the result", "Переменная, в которую сохранить результат"
+            if len(outputs) == 1:
+                english, russian = "Result variable", "Переменная результата"
             opts = "id:" + js(key) + ",description:" + label(english, russian)
             opts += ",default_variable:" + js(default_name)
             opts += visible(key)
@@ -292,16 +299,12 @@ def generate(folder, profiles, version, core, devices):
         elif outputs and op not in ("wsopen", "wssend", "client", "settings"):
             preview.append("<prop name='" + outputs[0][0] + "' is_variable='true' />")
 
+        ui.extend(presentation.intro(op, fields, label, help_en, help_ru))
         ui.extend(arrange(name, op, fields, label, (version, core, profiles, devices)))
-        ui.append('</div>')
         if op not in TABS:
-            ui.append('<div class="tooltipinternal">')
-            for i, (en_text, ru_text) in enumerate([(help_en, help_ru), *MORE.get(op, [])]):
-                label(en_text, ru_text)
-                fold = "first-fold" if i < 4 else "fold"
-                ui.append(f'<div class="tr tooltip-paragraph-{fold}">{en_text}</div>')
-            ui.append('</div>')
-            ui.extend(preferences(name, fields, label))
+            ui.extend(presentation.footer(op, label, help_en, help_ru, MORE.get(op, []),
+                                          preferences(name, fields, label)))
+        ui.append('</div>')
         ui.append('''<%= _.template($('#back').html())({action:"executeandadd",visible:true}) %>''')
         select.extend(["var code = loader.GetAdditionalData() + _.template($('#" + base +
                        "_code').html())({" + ",".join(args) + "});",
@@ -319,7 +322,7 @@ def generate(folder, profiles, version, core, devices):
         action(action_id, en, ru, action_id.lower(),
            "Starts a fresh session in this thread. By default an empty proxy uses a direct connection.",
            "Создаёт новую сессию для текущего потока. По умолчанию пустое поле прокси означает прямое соединение.",
-           [("Profile", "curlPro profile", "Версия браузера для имитации", DEFAULT, profiles),
+           [("Profile", "curlPro profile", "Профиль браузера", DEFAULT, ["random", *profiles]),
             ("Proxy", "Proxy URL (optional)", "URL прокси (необязательно)", "", []),
             ("Timeout", "Timeout in seconds (1–3600)", "Тайм-аут в секундах (1–3600)", "30", []),
             ("Redirects", "Follow redirects", "Следовать перенаправлениям", "true", ["true", "false"]),
@@ -328,28 +331,28 @@ def generate(folder, profiles, version, core, devices):
             ("Limit", "Response limit in MiB (1–64)", "Лимит ответа в МиБ (1–64)", "16", []),
             ("DefaultHeaders", "Profile headers", "Устанавливать дефолтные заголовки браузера", "true", ["true", "false"])])
 
-    for name, en, ru, method in (("Get", "GET", "Get запрос", "GET"),
-                                  ("Post", "POST", "Post запрос", "POST"),
+    for name, en, ru, method in (("Get", "GET", "GET-запрос", "GET"),
+                                  ("Post", "POST", "POST-запрос", "POST"),
                                   ("Request", "HTTP request", "HTTP-запрос", None)):
         methods = {"GET": ["GET", "HEAD", "OPTIONS", "DELETE"], "POST": ["POST", "PUT", "PATCH", "DELETE"]}
         fields = [("Method", "HTTP method", "Метод", method or "GET",
                    methods.get(method, ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]))]
-        fields.append(("Url", "URL", "Url", "", []))
+        fields.append(("Url", "URL", "URL", "", []))
         if method != "GET":
             fields.extend([("Body", "Request body", "Данные запроса", "", []),
                            ("ContentType", "Content-Type", "Content-Type", "application/x-www-form-urlencoded" if method else "",
                             ["application/x-www-form-urlencoded", "application/json", "multipart/form-data", "text/plain", "application/octet-stream"])])
-        fields.extend([("Http3", "Use HTTP/3", "Использовать HTTP/3", "false", []),
-                       ("Http1", "Use HTTP/1.1", "Использовать HTTP/1.1", "false", []),
-                       ("UseProxy", "Use proxy", "Использовать прокси", "true", []),
-                       ("Follow", "Follow redirects", "Следовать перенаправлениям", "true", []),
-                       ("UseCookies", "Use session cookies", "Использовать cookies из памяти", "true", []),
-                       ("UseHeaders", "Use session headers", "Использовать заголовки из памяти", "true", []),
+        fields.extend([("Http3", "HTTP/3", "HTTP/3", "false", []),
+                       ("Http1", "HTTP/1.1", "HTTP/1.1", "false", []),
+                       ("UseProxy", "Use proxy", "Через прокси", "true", []),
+                       ("Follow", "Follow redirects", "Переходить по редиректам", "true", []),
+                       ("UseCookies", "Session cookies", "Cookies сессии", "true", []),
+                       ("UseHeaders", "Session headers", "Заголовки сессии", "true", []),
                        ("Headers", "Headers (one per line)", "Заголовки, по одному в строке", "", []),
-                       ("ConnectTimeout", "Connection timeout (seconds)", "Время ожидания соединения (секунды)", "5", []),
-                       ("ResponseTimeout", "Response timeout (seconds)", "Время ожидания ответа (секунды)", "60", []),
-                       ("FilePath", "Save to a new file", "Путь к файлу", "", []),
-                       ("CheckMatch", "Check response", "Проверка ответа на совпадения", "false", []),
+                       ("ConnectTimeout", "Connect (s)", "Соединение (с)", "5", []),
+                       ("ResponseTimeout", "Response (s)", "Ответ (с)", "60", []),
+                       ("FilePath", "Save to a new file", "Сохранить ответ в файл", "", []),
+                       ("CheckMatch", "Check response", "Проверить ответ", "false", []),
                        ("Match", "Expected text", "Ожидаемый текст", "", []),
                        ("Fail", "Call fail() on error", "Вызывать fail() при ошибке", "true", []),
                        ("Rollback", "Restore cookies on failure", "Восстанавливать cookies при ошибке", "true", []),
@@ -381,8 +384,8 @@ def generate(folder, profiles, version, core, devices):
     action("ClearHeaders", "Clear headers", "Очистить заголовки", "clearheaders",
            "Removes custom session headers.", "Удаляет добавленные заголовки сессии.")
     action("Reset", "Reset session", "Сброс", "reset",
-           "Clears cookies, connections and settings for this thread.",
-           "Перезапустить текущую сессию HTTP-клиента и очистить cookies, прокси, пользовательские заголовки, состояние ответа и соединения.")
+           "Resets the selected client, clears its cookies, proxy, headers and last response, and closes connections.",
+           "Сбрасывает выбранный клиент. Удаляет cookies, прокси, заголовки и последний ответ, закрывает соединения.")
     action("Profiles", "List profiles", "Список профилей", "profiles",
            "Returns the profiles built into this DLL.", "Возвращает список профилей, встроенных в DLL.",
            outputs=[("Profiles", "Profile list", "Список профилей", "_cpResult.profiles")])
@@ -398,9 +401,9 @@ def generate(folder, profiles, version, core, devices):
                     ("Latest", "Latest release", "Последний релиз", "_cpResult.latest"),
                     ("Link", "Release URL", "Ссылка на релиз", "_cpResult.link")])
     action("Proxy", "Proxy", "Прокси", "proxy",
-           "Use the selected proxy for subsequent requests until it is changed or reset.",
-           "Установить прокси текущего HTTP-клиента. Следующие запросы используют его до изменения или сброса.",
-           [("Proxy", "Proxy URL or host and port", "Прокси", "", []),
+           "Enter a proxy address or leave it empty for a direct connection.",
+           "Укажите адрес прокси или оставьте поле пустым для прямого подключения.",
+           [("Proxy", "Proxy URL or host and port", "Адрес и порт", "", []),
             ("ProxyType", "Proxy type", "Тип прокси", "SOCKS5A", ["SOCKS5A", "SOCKS5", "HTTP", "HTTPS", "auto"]),
             ("ProxyLogin", "Proxy login", "Логин прокси", "", []),
             ("ProxyPassword", "Proxy password (use a variable)", "Пароль прокси", "", [])])

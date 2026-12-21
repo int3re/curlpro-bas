@@ -139,7 +139,8 @@ class ModuleTests(unittest.TestCase):
             for name in z.namelist():
                 self.assertTrue(name.startswith("CurlPro/"))
                 self.assertEqual(z.read(name), (ROOT / "dist" / name).read_bytes())
-            self.assertEqual([n for n in z.namelist() if n.endswith(".dll")], ["CurlPro/curlpro_bas64.dll", "CurlPro/curlpro_core64.dll"])
+            self.assertEqual([n for n in z.namelist() if n.endswith(".dll")], [
+                "CurlPro/curlpro_bas64.dll", "CurlPro/curlpro_core64.dll", "CurlPro/curlpro_panel64.dll"])
 
     def test_versions_and_profiles(self):
         meta = self.run_op("version")
@@ -153,6 +154,22 @@ class ModuleTests(unittest.TestCase):
         for profile in names:
             self.run_op("configure", profile=profile)
 
+    def test_random_device(self):
+        source = (ROOT / "dist/CurlPro/internal/CurlPro_Settings_interface.js").read_text(encoding="utf-8")
+        start = source.index('{"name":"Settings","version":')
+        menu, _ = json.JSONDecoder().raw_decode(source[start:])
+        catalog = menu["devices"]
+        for action in ("configure", "settings"):
+            for protocol in ("auto", "h3", "http1"):
+                selected = self.run_op(action, profile="random", sessionprotocol=protocol, device="stale")
+                self.assertTrue(selected["random"])
+                names = catalog["groups"][catalog["index"][selected["profile"]]]
+                self.assertIn(selected["device"], names)
+        manual = self.run_op("settings", profile=selected["profile"], device="random")
+        self.assertFalse(manual["random"])
+        self.assertEqual(manual["profile"], selected["profile"])
+        self.assertIn(manual["device"], names)
+
     def test_interactive_menu(self):
         module = ROOT / "dist/CurlPro"
         data = self.run_op("version")
@@ -163,6 +180,7 @@ class ModuleTests(unittest.TestCase):
             menu, _ = json.JSONDecoder().raw_decode(source[start:])
             self.assertEqual(menu["version"], data["module"])
             self.assertEqual(menu["profiles"], profiles)
+            self.assertEqual('data-cp-random aria-pressed' in source, menu["picker"])
             if not menu["picker"]:
                 self.assertIn(f'<strong>{data["core"]}</strong>', source)
                 self.assertIn(f'<strong>{data["count"]}</strong>', source)

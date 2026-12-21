@@ -64,9 +64,24 @@ func (v *client) websocket(ctx context.Context, c command) (result, error) {
 		if err != nil || len(suppress) != 0 {
 			return nil, errors.New("expected WebSocket headers with values")
 		}
+		started := time.Now()
 		ws, err := v.session.DialWebSocket(c.URL, cp.WebSocketOptions{Context: ctx, Timeout: d,
 			ConnectTimeout: time.Duration(c.ConnectTimeout) * time.Second, MaxMessageSize: int64(c.MaxMessageSize) << 20,
 			Headers: headers, Subprotocols: optionList(c.Subprotocols), Proxy: &proxy})
+		if c.Panel {
+			row := panelRow{Method: "GET", URL: panelURL(c.URL), SentHeaders: "WebSocket · " + v.config.Profile + "\n"}
+			for key, value := range headers {
+				row.SentHeaders += panelField(key, value)
+			}
+			if err == nil {
+				row.Status = http.StatusSwitchingProtocols
+				row.ReceivedHeaders = "WebSocket · 101 Switching Protocols"
+			} else {
+				row.ReceivedHeaders = "WebSocket · " + string(cp.Code(err))
+			}
+			row.ReceivedHeaders += "\nElapsed: " + time.Since(started).String()
+			studioReport(row)
+		}
 		if err != nil {
 			return nil, err
 		}

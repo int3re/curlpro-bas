@@ -39,6 +39,7 @@ try {
     & $installer @opts
     if (-not (Get-ChildItem $bas -Filter 'CurlPro-backup-0.1-*')) { throw 'Missing backup' }
     if (-not (Test-Path -LiteralPath (Join-Path $dest 'curlpro_bas64.dll'))) { throw 'Upgrade failed' }
+    if (-not (Test-Path -LiteralPath (Join-Path $dest 'curlpro_panel64.dll'))) { throw 'HTTP panel DLL missing' }
 } finally {
     if ([IO.Path]::GetDirectoryName($bas) -eq $tempRoot -and
         [IO.Path]::GetFileName($bas) -match '^curlpro-test-[0-9a-f]{32}$') {

@@ -293,6 +293,12 @@ action("WebsocketOpen",{Url:"ws://127.0.0.1:18762/ws?verify=1",WsHeaders:"X-Test
   Subprotocols:"echo",ConnectTimeout:3,WsDirect:true,MaxMessageSize:1},"@WSOK","SocketOptions");
 action("WebsocketRecv",{},'@WSOK && @FRAME === "echo"',"SocketNegotiation");
 action("WebsocketClose",{},"true","SocketDone");
+action("Configure",{Profile:"random"},"true","RandomConfigure");
+action("Get",{Url:base+"/hello"},'@CONTENT === "default" && @STATUS === 201',"RandomConfigureRequest");
+action("Settings",{Profile:"random"},'@PROFILES.indexOf(@SELECTEDPROFILE) >= 0',"RandomSettings");
+action("Get",{Url:base+"/hello?sample=1"},'@STATUS === 201',"RandomSessionFirst");
+action("Get",{Url:base+"/hello?sample=2"},'@STATUS === 201',"RandomSessionSecond");
+action("Settings",{Profile:"chrome-158-windows"},'@SELECTEDPROFILE === "chrome-158-windows"',"ManualAfterRandom");
 // Record mode retains the client between runs. Clear the intentional unknown
 // job error only after checking that it did not erase the previous response.
 action("Reset", {}, "true", "FinalReset");
@@ -310,7 +316,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 283) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 295) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -332,6 +338,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 142 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 148 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

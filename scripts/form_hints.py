@@ -22,7 +22,7 @@ MORE = {
     "examples": [
         ("First select a preset in Settings.", "Выберите профиль в действии «Настройки»."),
         ("For a GET request enter https://example.com/ and enable Save body.",
-         "В действии «Get запрос» укажите https://example.com/ и включите «Тело ответа»."),
+         "В действии «GET-запрос» укажите https://example.com/ и включите «Тело ответа»."),
         ("The default variables are SAVED_STATUS and SAVED_CONTENT.", "Статус и тело сохранятся в SAVED_STATUS и SAVED_CONTENT."),
     ],
 }

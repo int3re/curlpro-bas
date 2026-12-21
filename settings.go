@@ -38,6 +38,10 @@ type profileSettings struct {
 }
 
 func profileOf(c command) profileSettings {
+	if c.randomProfile {
+		// Save the choice of mode, not the particular device sampled this time.
+		c.Profile = "random"
+	}
 	return profileSettings{
 		tuningFields: c.tuningFields, ResponseTimeout: c.ResponseTimeout,
 		Profile: c.Profile, IPVersion: c.IPVersion, Timeout: c.Timeout, ConnectTimeout: c.ConnectTimeout,

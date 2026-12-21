@@ -52,6 +52,7 @@ func (v *client) startRequest(parent context.Context, c command) (result, error)
 	}
 	v.nextJob++
 	id := v.nextJob
+	c.panelJob = id
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &requestJob{done: make(chan struct{}), cancel: cancel}
 	v.jobs[id] = job

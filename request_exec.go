@@ -93,13 +93,21 @@ func (v *client) attempt(r cp.Request, maxBytes int) (*cp.Response, error) {
 		return nil, err
 	}
 	defer st.Close()
+	headersAt := time.Now()
 	resp := &cp.Response{Status: st.Status, URL: st.URL, Headers: st.Headers, Proto: st.Proto, CookieChanges: st.CookieChanges,
-		RawHeaders: st.RawHeaders, History: st.History}
+		RawHeaders: st.RawHeaders, History: st.History, Preflights: st.Preflights, Cache: st.Cache, Interim: st.Interim, Conn: st.Conn}
 	limit := int64(v.config.Limit) << 20
 	if maxBytes > 0 {
 		limit = min(limit, int64(maxBytes))
 	}
 	resp.Body, err = io.ReadAll(io.LimitReader(st, limit+1))
+	if st.Timing != nil {
+		timing := *st.Timing
+		ms := float64(time.Since(headersAt).Microseconds()) / 1000
+		timing.BodyMS = &ms
+		resp.Timing = &timing
+	}
+	resp.Trailers, resp.TrailersRaw = st.Trailers(), st.RawTrailers()
 	if err == nil && int64(len(resp.Body)) > limit {
 		err = errors.New("response exceeds the configured size limit")
 	}
@@ -158,7 +166,15 @@ func (v *client) doRequest(r cp.Request, c command, log *[]string) (result, erro
 		if err := r.Ctx.Err(); err != nil {
 			return nil, err
 		}
+		var preview string
+		if c.Panel {
+			preview = v.previewRequest(&r)
+		}
+		start := time.Now()
 		response, err := v.attempt(r, c.ContentLengthLimit)
+		if c.Panel {
+			v.reportAttempt(c, r, preview, response, err, attempt, time.Since(start), studioReport)
+		}
 		var out result
 		var reason string
 		if err == nil {

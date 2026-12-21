@@ -91,8 +91,8 @@ jobs:
           name: CurlPro-BAS
           if-no-files-found: error
           path: |
-            dist/*.zip
-            dist/*.zip.sha256
+            dist/CurlPro-BAS-*.zip
+            dist/CurlPro-BAS-*.zip.sha256
             version.txt
             go.mod
             go.sum
@@ -133,5 +133,5 @@ jobs:
           fi
           gh release create "v$version.0" --target "$(git rev-parse HEAD)" \
             --title "CurlPro BAS $version · curlPro $core" \
-            --notes "Модуль BrowserAutomationStudio для Windows x64. Ядро [curlPro $core](https://github.com/int3re/curlpro/releases/tag/$core). Импортируйте ZIP целиком, обе DLL должны оставаться вместе. [Изменения](https://github.com/int3re/curlpro-bas/blob/v$version.0/CHANGELOG.md) · [Установка и обновление](https://github.com/int3re/curlpro-bas#установка)." \
+            --notes "Модуль BrowserAutomationStudio для Windows x64. Ядро [curlPro $core](https://github.com/int3re/curlpro/releases/tag/$core). Импортируйте ZIP целиком, все три DLL должны оставаться вместе. [Изменения](https://github.com/int3re/curlpro-bas/blob/v$version.0/CHANGELOG.md) · [Установка и обновление](https://github.com/int3re/curlpro-bas#установка)." \
             "staged/dist/CurlPro-BAS-$version.zip" "staged/dist/CurlPro-BAS-$version.zip.sha256" Update-CurlProBAS.ps1

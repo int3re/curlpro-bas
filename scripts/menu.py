@@ -73,6 +73,10 @@ def toolbar(name, op, label, build, script):
             rows.append('<div class="cp-line">' + field("option", tr("Find a setting, e.g. DNS, cache or HTTP/3", "Найти настройку, например DNS, кэш или HTTP/3")) +
                         btn(tr("Expand all", "Развернуть всё"), 'data-cp-expand aria-expanded="false"') + '</div>')
             rows.append('<small data-cp-empty hidden>' + tr("No matching settings", "Настройки не найдены") + '</small>')
+        rows.append('<div class="cp-line cp-random-line">' +
+                    btn('<i class="fa fa-random" aria-hidden="true"></i>' + tr("Random device", "Случайное устройство"),
+                        'data-cp-random aria-pressed="false"') +
+                    '<span>' + tr("One matching profile and device per session.", "Профиль и устройство выбираются один раз на сессию.") + '</span></div>')
         rows.append('<details data-cp-picker><summary>' + tr("Select a profile", "Выбрать профиль") + f' · {len(profiles)}</summary>')
     rows.append('<div class="cp-line">' + field("search", tr("Browser, version or system", "Браузер, версия или система")) +
                 f'<span data-cp-count role="status">{len(profiles)}</span></div>')

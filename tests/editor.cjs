@@ -128,6 +128,7 @@ for (const action of manifest.actions) {
   }
   if (action.name === "CurlPro_SaveCookies") assert.equal(values.ParseAsJson.checked, true);
   if (values.Profile) {
+    assert.ok(values.Profile.variants.includes("random"));
     assert.ok(values.Profile.variants.length >= 416);
     assert.ok(values.Profile.variants.includes(values.Profile.value_string));
   }
@@ -144,6 +145,7 @@ for (const action of manifest.actions) {
     }})},
     Invalid: msg => assert.fail(msg),
     GetInputConstructorValue: id => {
+      if (inputs.Profile === "random") assert(!["Device", "Devices"].includes(id));
       if (values.WaitAsync?.checked) {
         assert(!["Method", "Url", "Body", "Headers", "FormFields", "FormBuilder", "FilePath", "LocalAddress", "CacheMode"].includes(id),
           "Resolved request input while waiting: " + id);
@@ -177,6 +179,9 @@ for (const action of manifest.actions) {
     assert.equal(lib, dll.name);
     assert.equal(dll.exportlist.find(x => x.name === fn).isasync, asyncCall);
     const input = JSON.parse(json);
+    if (["request","updates","wsopen"].includes(input.op) && !input.waitasync)
+      assert.equal(input.panel, Boolean(runtime.ScriptWorker?.GetIsRecord()));
+    if (inputs.Profile === "random") assert.equal(input.profile, "random");
     assert(!Object.keys(input).some(k => k.endsWith("windowheight")));
     if (input.op === "getheader") assert.equal(input.headerid, "-1");
     if (input.op === "client" && values.Index) assert.equal(input.index, "0");
@@ -235,6 +240,17 @@ for (const action of manifest.actions) {
   // BAS adds ! to suspend an async call. The test callback replies synchronously.
   const source = script.replace(/\)!\s*\n/g, ");\n");
   vm.runInNewContext(source, runtime);
+  if (values.Profile) {
+    inputs.Profile = "random";
+    vm.runInNewContext(select, editor);
+    vm.runInNewContext(script, runtime);
+    delete inputs.Profile;
+  }
+  if (["Get","Post","Request","WebsocketOpen","CheckUpdates"].includes(action.name.slice(8))) {
+    runtime.ScriptWorker = {GetIsRecord: () => true};
+    vm.runInNewContext(source, runtime);
+    delete runtime.ScriptWorker;
+  }
   if (values.SaveOutputs) {
     assert.doesNotMatch(source, /VAR_\w+\s*=/);
     values.SaveOutputs.checked = true;

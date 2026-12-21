@@ -289,4 +289,46 @@ assert.equal(action.val(), "ed25519-sign");
 action.val("[[CUSTOM]]").trigger("change");
 crypt.buttons[1].trigger("click");
 assert.equal(action.val(), "[[CUSTOM]]");
-console.log("BAS form controls passed: preferences, editing, request modes, paste and operation groups.");
+// The new controls must always reflect BAS's saved values on reopen.
+function navigation(root, action) {
+  root.parentNode = action;
+  root.hasAttribute = () => false;
+  root.setAttribute = () => {};
+  load("navigation", {window:{setTimeout: fn=>fn()}, document:{getElementById:()=>root}, $: node=>node}, "Test");
+}
+{
+  const log = new Control("", true);
+  const buttons = ["var","log"].map(cpTarget => Object.assign(new Control(), {dataset:{cpTarget}}));
+  const targets = {hidden:true, querySelectorAll:()=>buttons};
+  navigation({querySelector:()=>log}, {querySelector:()=>targets});
+  assert.equal(targets.hidden, false);
+  assert.equal(buttons[1]["aria-pressed"], "true");
+  buttons[0].onclick();
+  assert.equal(log.checked, false);
+  assert.equal(buttons[0]["aria-pressed"], "true");
+  log.prop("checked",true).trigger("change");
+  assert.equal(buttons[0]["aria-pressed"], "false");
+}
+{
+  const buttons = ["Main","Async","All"].map(cpView => Object.assign(new Control(), {
+    dataset:{cpView}, classList:{toggle:(key,flag)=>{if (cpView==="Async") buttons[1][key]=flag;}}
+  }));
+  const field = new Control("original");
+  const inputs = Object.assign([field], {on:(...args)=>field.on(...args)});
+  const panes = ["Main","Async"].map(cpPane => ({
+    dataset:{cpPane}, querySelectorAll:s=>s.includes("preserve") ? inputs : []
+  }));
+  const nav = {hidden:true,querySelectorAll:()=>buttons,querySelector:()=>buttons[1]};
+  navigation({querySelector:s=>s==="#WaitAsync"?{checked:true}:null,querySelectorAll:()=>panes},
+             {querySelector:()=>nav});
+  assert.equal(nav.hidden, false);
+  assert.deepEqual(panes.map(p=>p.hidden),[true,false]);
+  field.val("edited").trigger("input");
+  assert.equal(buttons[1]["cp-changed"],true);
+  buttons[0].onclick();
+  assert.deepEqual(panes.map(p=>p.hidden),[false,true]);
+  buttons[2].onclick();
+  assert.deepEqual(panes.map(p=>p.hidden),[false,false]);
+  assert.equal(field.val(),"edited");
+}
+console.log("BAS form controls passed including request navigation and output destinations.");

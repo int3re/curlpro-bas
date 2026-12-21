@@ -13,7 +13,7 @@ from crypto_layout import crypto_fields
 REQUEST_OUTPUTS = {"Content": "GetContent", "Status": "GetStatus", "HeadersJson": "GetHeaders",
                    "FinalUrl": "SaveDetails", "Proto": "SaveDetails", "Error": "SaveDetails"}
 INLINE = set("""
-    Http3 Http1 UseProxy Follow UseCookies UseHeaders UseGlobalCallbacks
+    Http3 Http1 UseProxy Follow UseCookies UseHeaders UseGlobalCallbacks GetStatus GetHeaders GetContent SaveDetails
     ContentNotEmpty ContentAsJson CheckResponseCode NotContainsCode CheckResponseBody
     NotContainsBodyText CheckResponseHeaders NotContainsHeadersText Fail Rollback
     LogRetryErrors EnableDelay LogAddThreadSuccess LogAddThreadError
@@ -64,16 +64,14 @@ SECTIONS = {
     "wsopen": [("Extra", "Connection options", "Параметры подключения", "Timeout ConnectTimeout MaxMessageSize WsHeaders Subprotocols WsProxy WsDirect WsOk Error")],
     "wssend": [("Extra", "Send options", "Параметры отправки", "Timeout WsOk Error")],
     "wsrecv": [("Extra", "On error", "При ошибке", "Error")],
-    "restorecookies": [("Extra", "Restore mode", "Режим загрузки", "Mode")],
-    "savecookies": [("Extra", "Snapshot name", "Имя снимка", "Snapshot")],
 }
 
 BODY_MODES = [
-    ("raw", "Body", "Request data", "Данные запроса"),
-    ("pairs", "FormFields", "Request data builder", "Конструктор данных запроса"),
-    ("advanced", "FormBuilder", "Request data builder (CurlPro)", "Конструктор данных запроса (CurlPro)"),
+    ("raw", "Body", "Raw body", "Текст"),
+    ("pairs", "FormFields", "Name and value", "Имя и значение"),
+    ("advanced", "FormBuilder", "Builder", "Конструктор"),
 ]
-ROW = '<div style="display:flex;clear:both;flex-wrap:wrap;gap:4px 0;margin:5px 0">'
+ROW = '<div class="cp-flags">'
 RADIO = ('class="nice-form-group" style="--nf-input-size:14px;--nf-input-focus-border-color:#909090;'
          '--nf-input-border-color:#909090;display:flex;align-items:center;margin:5px 0;gap:1px"')
 
@@ -87,43 +85,6 @@ def form_script(filename, options):
 def arrange(name, op, fields, label, build):
     rows = [f'<div class="clearfix" id="CpForm{name}" data-cp-editor>']
     rows.extend(toolbar(name, op, label, build, form_script))
-    if "Headers" in fields:
-        rows.append("""<style>
-        [data-cp-editor] textarea.cp-lined {
-            border-radius:0; border-color:#ddd; box-shadow:none; background:#fff; color:#222;
-        }
-        [data-cp-editor] textarea.cp-lined:focus {border-color:#66afe9}
-        [data-cp-editor] textarea.cp-lined::placeholder {color:#999;opacity:1}
-        [data-cp-editor]#CpFormSetHeader textarea.cp-lined::placeholder {color:#333}
-        </style>""")
-    if op in ("request", "settings"):
-        # Scope the compact section headers to this action. Preserve native keyboard controls.
-        rows.append("""<style>
-        [data-cp-editor] .toolbox-section-heading {
-            box-shadow:none; border-radius:0!important; background:#f1f1f1!important;
-            margin-top:3px!important; margin-bottom:3px!important;
-        }
-        [data-cp-editor] .toolbox-section-heading > label {
-            font-size:12px; line-height:16px; font-weight:normal;
-        }
-        [data-cp-editor] .toolbox-section-heading:hover {background:#e9edf0!important}
-        [data-cp-editor] .toolbox-section-heading small {font-size:11px;color:#36799a}
-        [data-cp-editor].cp-waiting [data-cp-send-only] {display:none!important}
-        [data-cp-editor].cp-inherit [data-cp-limit] {display:none!important}
-        [data-cp-editor]:not(.cp-waiting) [data-cp-wait-only] {display:none!important}
-        [data-cp-editor] [data-preserve-id="Status"] > .col-xs-12 {padding-left:25px}
-        [data-cp-editor] [data-preserve-id="Profile"] > .col-xs-12 {padding-left:25px}
-        [data-cp-editor] [data-preserve-id="SelectedProfile"] > .col-xs-12 {margin-top:10px}
-        [data-cp-editor] .cp-body-type {visibility:hidden}
-        [data-cp-editor] .input-group:hover .cp-body-type,
-        [data-cp-editor] .input-group:focus-within .cp-body-type,
-        [data-cp-editor] .cp-body-type.cp-expression {visibility:visible}
-        @media(max-width:740px) {
-            [data-cp-editor] .cp-pair > div {width:100%!important}
-            [data-cp-editor] .cp-pair > div + div {margin-top:5px}
-            [data-cp-editor] .toolbox-section-heading small {float:none!important;display:block}
-        }
-        </style>""")
     remaining = fields.copy()
 
     def place(keys):
@@ -136,7 +97,7 @@ def arrange(name, op, fields, label, build):
                 field = f'<span data-visible-if-checked="{VISIBLE[key]}">{field}</span>'
             if op == "request" and key in ("Follow", "TotalTimeout", "IdleTimeout", "RedirectLimit"):
                 field = f'<span data-cp-limit>{field}</span>'
-            if op == "request" and key in ("UseCookies", "UseHeaders", "Rollback", "BeforeRequestFunctionName",
+            if op == "request" and key in ("Http3", "Http1", "UseProxy", "Follow", "UseCookies", "UseHeaders", "Rollback", "BeforeRequestFunctionName",
                                           "Protocol", "GetAllRedirectHeaders"):
                 field = f'<span data-cp-send-only>{field}</span>'
             rows.append(field)
@@ -151,7 +112,7 @@ def arrange(name, op, fields, label, build):
                          ".replace('toolbox-section-heading','toolbox-section-heading is-open')"
                          """.replace('aria-expanded="false"','aria-expanded="true"')""")
         if section == "Request":
-            title = label("Ctrl + V - Paste cURL, fetch or raw HTTP", "Ctrl + V - Вставить команду cURL, fetch или raw-сессию Fiddler")
+            title = label("Ctrl + V in URL · cURL, fetch, HTTP", "Ctrl + V в URL · cURL, fetch, HTTP")
             hint = label("Paste into an empty URL. Imports method, host, path and a supported media type. No credentials, query or body.",
                          "Вставьте в пустое поле Url. Переносятся метод, сервер, путь и поддерживаемый Content-Type. Пароли, параметры адреса и тело не переносятся.")
             renderer += (""".replace('</label>', '<small data-cp-send-only class="pull-right" title="' + _.escape("""
@@ -200,7 +161,7 @@ def arrange(name, op, fields, label, build):
         rows.append('<div hidden>')
         place("BodyMode")
         rows.append('</div>')
-        rows.append('<div style="display:flex;clear:both;flex-wrap:wrap;gap:4px 18px;margin:16px 15px">')
+        rows.append('<div class="cp-body-switch">')
         for mode, _, en, ru in BODY_MODES:
             chosen = ' checked' if mode == "raw" else ""
             rows.append(f'<span {RADIO}><input type="radio" name="CpBodyMode" '
@@ -220,20 +181,22 @@ def arrange(name, op, fields, label, build):
     if "LogOnly" in fields:
         result = next(key for key, widget in fields.items() if "#variable_constructor" in widget)
         remaining[result] = '<div data-cp-destination>' + remaining[result] + '</div>'
+        remaining["LogOnly"] = '<div data-cp-log-native>' + remaining["LogOnly"] + '</div>'
     if op == "request":
+        rows.append('<div class="clearfix" data-cp-pane="Main">')
         begin("Request", "Request", "Запрос", True)
         wait_hint = label("Collect a background result. The request will not be sent again.",
                           "Получить результат фонового запроса. Повторной отправки не будет.")
         rows.append(f'<div data-cp-wait-only class="text-muted" style="margin:5px 15px"><%= {wait_hint} %></div>')
-        rows.append('<div data-cp-send-only>')
-        flags("Http3 Http1 UseProxy Follow")
-        rows.append('</div>')
-        flags("UseCookies UseHeaders UseGlobalCallbacks")
         rows.append('<div data-cp-send-only class="clearfix">')
         pair("Method", "Url", 4)
+        rows.append('</div>')
+        flags("Http3 Http1 UseProxy Follow UseCookies UseHeaders UseGlobalCallbacks")
+        rows.append('<div data-cp-send-only class="clearfix">')
         paste_error = label("Check the URL, method and command format. Use a literal URL and JSON options for fetch.",
                             "Проверьте URL, метод и формат команды. Для fetch укажите URL строкой и параметры в JSON.")
         rows.append(f'<div class="text-danger col-xs-12" data-cp-paste-error role="status" hidden><%= {paste_error} %></div>')
+        rows.append('<div class="cp-editor-caption"><%= ' + label("Request headers", "Заголовки запроса") + ' %></div>')
         place("Headers")
         body()
         rows.append('<div data-cp-limit>')
@@ -243,12 +206,13 @@ def arrange(name, op, fields, label, build):
         rows.append('</div>')
         end()
         begin("Save", "Response", "Ответ", True)
-        place("GetStatus Status GetContent")
+        flags("GetStatus GetContent GetHeaders SaveDetails")
+        place("Status")
         rows.append('<div data-visible-if-checked="GetContent">')
         flags("ContentNotEmpty ContentAsJson")
         rows.append('</div>')
-        place("Content Charset ContentLengthLimit GetHeaders GetAllRedirectHeaders HeadersJson")
-        place("SaveDetails FinalUrl Proto Error")
+        place("Content Charset ContentLengthLimit GetAllRedirectHeaders HeadersJson")
+        place("FinalUrl Proto Error")
         rows.append('<div data-cp-send-only class="clearfix">')
         place("CheckMatch")
         rows.append('<span data-visible-if-checked="CheckMatch">')
@@ -257,7 +221,8 @@ def arrange(name, op, fields, label, build):
         rule("CheckResponseHeaders", "NotContainsHeadersText", "InputValidHeaders")
         rows.append('</span></div>')
         end()
-        begin("Errors", "Error", "Ошибка", True)
+        rows.append('</div><div class="clearfix" data-cp-pane="Errors">')
+        begin("Errors", "On failure", "При ошибке", True)
         flags("Fail Rollback")
         rows.append('<div data-cp-send-only class="clearfix">')
         pair("Attempts", "ActionName", 5)
@@ -265,10 +230,15 @@ def arrange(name, op, fields, label, build):
         place("DelayPow RetryDelay")
         rows.append('</div>')
         end()
+        rows.append('</div><div class="clearfix" data-cp-pane="Handlers">')
         begin("Handlers", "Request handlers", "Обработчики запроса")
         place("BeforeRequestFunctionName AfterRequestFunctionName RequestFunctionName FunctionName")
         end()
-        begin("Async", "Asynchronous call", "Асинхронный вызов")
+        begin("Script", "JavaScript", "JavaScript")
+        place("ExecuteCallback Code")
+        end()
+        rows.append('</div><div class="clearfix" data-cp-pane="Async">')
+        begin("Async", "Background requests", "Фоновые запросы")
         place("AsyncMode")
         flags("LogAddThreadSuccess LogAddThreadError")
         place("WaitAsync WaitId")
@@ -276,19 +246,14 @@ def arrange(name, op, fields, label, build):
         place("ResultThreadId ThreadList")
         rows.append('</div>')
         end()
-        begin("Script", "JavaScript", "JavaScript")
-        place("ExecuteCallback Code")
-        end()
+        rows.append('</div><div class="clearfix" data-cp-pane="Transport">')
         rows.append('<div data-cp-send-only class="clearfix">')
         begin("Transport", "Connection, cache and page settings", "Соединение, кэш и настройки страницы")
         place(" ".join(row[0] for row in options.REQUEST))
         end()
         rows.append('</div>')
-        if remaining:
-            rows.append('<details style="clear:both;margin:4px 15px"><summary style="cursor:pointer;font-size:12px">'
-                        f'<%= {label("Additional CurlPro options", "Дополнительно для CurlPro")} %></summary>')
-            place("Protocol Encoding")
-            rows.append('<div style="clear:both"></div></details>')
+        place("Protocol Encoding")
+        rows.append('</div>')
     if op == "settings":
         flags("UsePreset CustomPresetEnabled")
         rows.append('<div class="clearfix" style="margin-left:10px" data-visible-if-checked="UsePreset">')
@@ -304,7 +269,13 @@ def arrange(name, op, fields, label, build):
     if op == "client":
         place("SetClientIndex Index Client")
     if op == "savecookies":
-        place("ParseAsJson Saved")
+        place("Snapshot ParseAsJson Saved")
+    if op == "proxy":
+        place("Proxy ProxyType")
+        rows.append('<div class="cp-editor-caption"><%= ' + label("Optional authentication", "Авторизация, если нужна") + ' %></div>')
+        rows.append('<div class="cp-auth">')
+        place("ProxyLogin ProxyPassword")
+        rows.append('</div>')
     if op == "crypt":
         rows.extend(crypto_fields(remaining, label))
 
@@ -364,6 +335,8 @@ def arrange(name, op, fields, label, build):
         rows.append(form_script("form_groups.js", json.dumps(name)))
     if "FormBuilder" in fields:
         rows.append(builder_script(name, label, form_script))
+    if op == "request" or "LogOnly" in fields:
+        rows.append(form_script("form_navigation.js", json.dumps(name)))
     return rows
 
 

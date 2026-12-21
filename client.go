@@ -36,6 +36,9 @@ var profiles = sync.OnceValues(func() ([]string, error) {
 })
 
 type command struct {
+	randomProfile         bool
+	Panel                 bool
+	panelClient, panelJob int
 	overrideFields
 	requestFields
 	settingsFields
@@ -107,6 +110,9 @@ func (v *client) configure(c command) error {
 	if c.Profile == "" {
 		c.Profile = defaultProfile
 	}
+	if err := resolveDevice(&c); err != nil {
+		return err
+	}
 	if c.Timeout < 0 || c.Timeout > 3600 {
 		return errors.New("timeout must be 0 (default) or 1..3600 seconds")
 	}
@@ -141,12 +147,13 @@ func (v *client) configure(c command) error {
 	v.close()
 	v.session = next
 	c.ProfileFilePath = ""
-	v.config = command{settingsFields: c.settingsFields, Profile: c.Profile, Timeout: c.Timeout, Redirects: c.Redirects, Proxy: c.Proxy, ResponseTimeout: c.ResponseTimeout,
+	v.config = command{randomProfile: c.randomProfile, settingsFields: c.settingsFields, Profile: c.Profile, Timeout: c.Timeout, Redirects: c.Redirects, Proxy: c.Proxy, ResponseTimeout: c.ResponseTimeout,
 		DefaultHeaders: c.DefaultHeaders, MaxRedirects: c.MaxRedirects, ConnectTimeout: c.ConnectTimeout, Limit: c.Limit}
 	return nil
 }
 
 func (t *thread) run(ctx context.Context, c command) (result, error) {
+	c.panelClient = t.index
 	names, err := profiles()
 	if err != nil {
 		return nil, err
@@ -157,7 +164,7 @@ func (t *thread) run(ctx context.Context, c command) (result, error) {
 	case "profiles":
 		return result{"profiles": names}, nil
 	case "updates":
-		return checkUpdate(ctx)
+		return checkRelease(ctx, c.Panel)
 	case "examples":
 		return result{"link": "https://github.com/" + repo + "#примеры", "text": "GET https://example.com/ → [[SAVED_STATUS]], [[SAVED_CONTENT]]"}, nil
 	case "client":
@@ -205,7 +212,7 @@ func (v *client) execute(ctx context.Context, c command) (result, error) {
 		if err := v.configure(c); err != nil {
 			return nil, err
 		}
-		return result{"profile": v.config.Profile}, nil
+		return result{"profile": v.config.Profile, "device": v.config.Device, "random": v.config.randomProfile}, nil
 	case "proxy":
 		address, err := proxyAddress(c)
 		if err != nil {
@@ -394,13 +401,30 @@ func newer(tag, installed string) (bool, error) {
 
 // Only the explicit update action contacts GitHub. Never send BAS request headers or cookies.
 func checkUpdate(ctx context.Context) (result, error) {
+	return checkRelease(ctx, false)
+}
+
+func checkRelease(ctx context.Context, panel bool) (result, error) {
 	const endpoint = "https://api.github.com/repos/" + repo + "/releases/latest"
 	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
 	client := http.Client{Timeout: 15 * time.Second}
+	started := time.Now()
 	resp, err := client.Do(req)
+	if panel {
+		row := panelRow{Method: "GET", URL: endpoint, SentHeaders: "CurlPro BAS · GitHub Releases"}
+		if resp != nil {
+			row.Status = resp.StatusCode
+			row.Mime = resp.Header.Get("Content-Type")
+			row.ReceivedHeaders = resp.Proto + " " + resp.Status + "\n" + panelHeaders(nil, resp.Header)
+		} else {
+			row.ReceivedHeaders = "GitHub unavailable"
+		}
+		row.ReceivedHeaders += fmt.Sprintf("\nElapsed: %v", time.Since(started))
+		studioReport(row)
+	}
 	if err != nil {
 		return nil, err
 	}
