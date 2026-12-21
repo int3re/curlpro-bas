@@ -22,7 +22,8 @@ CHECKS = set(REQUEST_OUTPUTS.values()) | INLINE | set("""
 """.split())
 NUMBERS = {
     "ConnectTimeout": 3600, "ResponseTimeout": 3600, "Attempts": 10, "RetryDelay": 60000,
-    "ContentLengthLimit": 64 * 1024 * 1024, "DebugCharLimit": 4096,
+    "ContentLengthLimit": 64 * 1024 * 1024, "DebugCharLimit": 10000,
+    "Index": 15, "HeaderId": 2147483647,
     "KeyLength": 4096, "Iterations": 2000000, "RandomSize": 4096,
     "DigestLength": 4096, "RandomMin": 9007199254740991, "RandomMax": 9007199254740991,
     "ScryptN": 131072, "ScryptR": 32, "ScryptP": 16, "ScryptMaxMemory": 256,
@@ -39,7 +40,7 @@ VISIBLE = {
     "CheckResponseHeaders": "CheckMatch", "NotContainsHeadersText": "CheckResponseHeaders",
     "InputValidHeaders": "CheckResponseHeaders", "RetryDelay": "EnableDelay",
     "DelayPow": "EnableDelay", "LogAddThreadSuccess": "AsyncMode", "LogAddThreadError": "AsyncMode",
-    "ResultThreadId": "AsyncMode", "ThreadList": "AsyncMode", "WaitId": "WaitAsync",
+    "WaitId": "WaitAsync",
     "Code": "ExecuteCallback", "Profile": "UsePreset", "CustomPreset": "CustomPresetEnabled",
     "DebugModeInput": "DebugMode", "DebugModeResult": "DebugMode", "DebugOnlyErrors": "DebugMode",
     "DebugIgnoreConnectionErrors": "DebugMode", "DebugCharLimit": "DebugMode",
@@ -58,12 +59,13 @@ SECTIONS = {
         ("Options", "Other options", "Другие опции", "UseKeepAlive Redirects MaxRedirects Limit Proxy Timeout ConnectTimeout GlobalBefore GlobalAfter GlobalError"),
     ],
     "setheader": [("Single", "Single header", "Один заголовок", "Name Value")],
-    "getheader": [("Index", "Value index", "Номер значения", "HeaderId")],
     "wsopen": [("Extra", "Connection options", "Параметры подключения", "Timeout WsOk Error")],
     "wssend": [("Extra", "Send options", "Параметры отправки", "Timeout WsOk Error")],
-    "wsrecv": [("Extra", "Frame details", "Параметры фрейма", "WsOk Binary Error")],
+    "wsrecv": [("Extra", "On error", "При ошибке", "Error")],
     "restorecookies": [("Extra", "Restore mode", "Режим загрузки", "Mode")],
-    "updates": [("Details", "Version and link", "Версия и ссылка", "Latest Link")],
+    "updates": [("Details", "Output variables", "Переменные результата", "Available Latest Link")],
+    "examples": [("Details", "Output variables", "Переменные результата", "Example Docs")],
+    "savecookies": [("Extra", "Snapshot name", "Имя снимка", "Snapshot")],
 }
 
 BODY_MODES = [
@@ -83,7 +85,41 @@ def form_script(filename, options):
 
 
 def arrange(name, op, fields, label):
-    rows = [f'<div class="clearfix" id="CpForm{name}">']
+    rows = [f'<div class="clearfix" id="CpForm{name}" data-cp-editor>']
+    if "Headers" in fields:
+        rows.append("""<style>
+        [data-cp-editor] textarea.cp-lined {
+            border-radius:0; border-color:#ddd; box-shadow:none; background:#fff; color:#222;
+        }
+        [data-cp-editor] textarea.cp-lined:focus {border-color:#66afe9}
+        [data-cp-editor] textarea.cp-lined::placeholder {color:#999;opacity:1}
+        [data-cp-editor]#CpFormSetHeader textarea.cp-lined::placeholder {color:#333}
+        </style>""")
+    if op in ("request", "settings"):
+        # Scope the compact section headers to this action. Preserve native keyboard controls.
+        rows.append("""<style>
+        [data-cp-editor] .toolbox-section-heading {
+            box-shadow:none; border-radius:0!important; background:#f1f1f1!important;
+            margin-top:3px!important; margin-bottom:3px!important;
+        }
+        [data-cp-editor] .toolbox-section-heading > label {
+            font-size:12px; line-height:16px; font-weight:normal;
+        }
+        [data-cp-editor] .toolbox-section-heading:hover {background:#e9edf0!important}
+        [data-cp-editor] .toolbox-section-heading small {font-size:11px;color:#36799a}
+        [data-cp-editor] [data-preserve-id="Status"] > .col-xs-12 {padding-left:25px}
+        [data-cp-editor] [data-preserve-id="Profile"] > .col-xs-12 {padding-left:25px}
+        [data-cp-editor] [data-preserve-id="SelectedProfile"] > .col-xs-12 {margin-top:10px}
+        [data-cp-editor] .cp-body-type {visibility:hidden}
+        [data-cp-editor] .input-group:hover .cp-body-type,
+        [data-cp-editor] .input-group:focus-within .cp-body-type,
+        [data-cp-editor] .cp-body-type.cp-expression {visibility:visible}
+        @media(max-width:740px) {
+            [data-cp-editor] .cp-pair > div {width:100%!important}
+            [data-cp-editor] .cp-pair > div + div {margin-top:5px}
+            [data-cp-editor] .toolbox-section-heading small {float:none!important;display:block}
+        }
+        </style>""")
     remaining = fields.copy()
 
     def place(keys):
@@ -106,9 +142,9 @@ def arrange(name, op, fields, label):
                          ".replace('toolbox-section-heading','toolbox-section-heading is-open')"
                          """.replace('aria-expanded="false"','aria-expanded="true"')""")
         if section == "Request":
-            title = label("Ctrl+V in URL · cURL, fetch or HTTP", "Ctrl+V в URL · cURL, fetch или HTTP")
-            hint = label("Only the method, host and path. No credentials, query, headers or body. Relative HTTP paths use HTTPS.",
-                         "Вставляются только метод, сервер и путь. Без логина, пароля, параметров, заголовков и тела. Для относительных путей используется HTTPS.")
+            title = label("Ctrl + V - Paste cURL, fetch or raw HTTP", "Ctrl + V - Вставить команду cURL, fetch или raw-сессию Fiddler")
+            hint = label("Paste into an empty URL. Imports method, host, path and a supported media type. No credentials, query or body.",
+                         "Вставьте в пустое поле Url. Переносятся метод, сервер, путь и поддерживаемый Content-Type. Пароли, параметры адреса и тело не переносятся.")
             renderer += (""".replace('</label>', '<small class="pull-right" title="' + _.escape("""
                          + hint + """) + '">' + _.escape(""" + title
                          + """) + ' <i class="fa fa-question-circle"></i></small></label>')""")
@@ -119,7 +155,7 @@ def arrange(name, op, fields, label):
 
     def pair(left, right, width=6):
         percent = {4: 31, 5: 38, 6: 50}[width]
-        rows.append(f'<div class="row" style="clear:both;margin:0 0 5px"><div class="col-xs-{width}" style="width:{percent}%">')
+        rows.append(f'<div class="row cp-pair" style="clear:both;margin:0 0 5px"><div class="col-xs-{width}" style="width:{percent}%">')
         place(left)
         rows.append(f'</div><div class="col-xs-{12-width}" style="width:{100-percent}%">')
         place(right)
@@ -131,6 +167,22 @@ def arrange(name, op, fields, label):
             place(keys)
             rows.append('</div>')
 
+    def rule(enabled, negative, value):
+        # The original BAS checkbox continues to hold old projects' negation bit.
+        rows.append(ROW)
+        place(enabled)
+        rows.append(f'<div data-visible-if-checked="{enabled}"><div style="display:flex;gap:15px">')
+        rows.append('<span hidden>')
+        place(negative)
+        rows.append('</span>')
+        for choice, en, ru in (("yes", "Contains", "Содержит"), ("no", "Does not contain", "Не содержит")):
+            target = "Cp" + negative + choice
+            checked = ' checked' if choice == "no" else ""
+            rows.append(f'<span {RADIO}><input type="radio" name="Cp{negative}" id="{target}" value="{choice}"{checked}>'
+                        f'<label for="{target}"><%= {label(en, ru)} %></label></span>')
+        rows.append('</div></div></div>')
+        place(value)
+
     def body():
         if "BodyMode" not in fields:
             place("Body ContentType")
@@ -139,7 +191,7 @@ def arrange(name, op, fields, label):
         rows.append('<div hidden>')
         place("BodyMode")
         rows.append('</div>')
-        rows.append('<div style="display:flex;clear:both;flex-wrap:wrap;gap:4px 18px;margin:10px 15px">')
+        rows.append('<div style="display:flex;clear:both;flex-wrap:wrap;gap:4px 18px;margin:16px 15px">')
         for mode, _, en, ru in BODY_MODES:
             chosen = ' checked' if mode == "raw" else ""
             rows.append(f'<span {RADIO}><input type="radio" name="CpBodyMode" '
@@ -168,15 +220,14 @@ def arrange(name, op, fields, label):
         end()
         begin("Save", "Response", "Ответ", True)
         place("GetStatus Status GetContent")
+        rows.append('<div data-visible-if-checked="GetContent">')
         flags("ContentNotEmpty ContentAsJson")
+        rows.append('</div>')
         place("Content Charset ContentLengthLimit GetHeaders GetAllRedirectHeaders HeadersJson CheckMatch")
         rows.append('<span data-visible-if-checked="CheckMatch">')
-        flags("CheckResponseCode NotContainsCode")
-        place("InputValidCodes")
-        flags("CheckResponseBody NotContainsBodyText")
-        place("Match")
-        flags("CheckResponseHeaders NotContainsHeadersText")
-        place("InputValidHeaders")
+        rule("CheckResponseCode", "NotContainsCode", "InputValidCodes")
+        rule("CheckResponseBody", "NotContainsBodyText", "Match")
+        rule("CheckResponseHeaders", "NotContainsHeadersText", "InputValidHeaders")
         rows.append('</span>')
         end()
         begin("Errors", "Error", "Ошибка", True)
@@ -191,15 +242,19 @@ def arrange(name, op, fields, label):
         begin("Async", "Asynchronous call", "Асинхронный вызов")
         place("AsyncMode")
         flags("LogAddThreadSuccess LogAddThreadError")
-        place("ResultThreadId ThreadList WaitAsync WaitId")
+        place("WaitAsync WaitId")
+        rows.append('<div data-cp-jobs>')
+        place("ResultThreadId ThreadList")
+        rows.append('</div>')
         end()
         begin("Script", "JavaScript", "JavaScript")
         place("ExecuteCallback Code")
         end()
         if remaining:
-            begin("Details", "Other options", "Другие опции")
+            rows.append('<details style="clear:both;margin:4px 15px"><summary style="cursor:pointer;font-size:12px">'
+                        f'<%= {label("Additional CurlPro options", "Дополнительно для CurlPro")} %></summary>')
             place("Protocol Encoding FinalUrl Proto Error")
-            end()
+            rows.append('<div style="clear:both"></div></details>')
     if op == "settings":
         flags("UsePreset CustomPresetEnabled")
         rows.append('<div class="clearfix" style="margin-left:10px" data-visible-if-checked="UsePreset">')
@@ -208,10 +263,14 @@ def arrange(name, op, fields, label):
         place("Profile CustomPreset")
     if op == "content":
         place("ParseJson Content Charset")
+    if op == "wsrecv":
+        place("Timeout WsOk Binary Frame")
+    if op == "getheader":
+        place("Name HeaderId Header")
     if op == "client":
         place("SetClientIndex Index Client")
     if op == "savecookies":
-        place("ParseAsJson Snapshot Saved")
+        place("ParseAsJson Saved")
     if op == "crypt":
         rows.extend(crypto_fields(remaining, label))
 
@@ -221,15 +280,29 @@ def arrange(name, op, fields, label):
     for section, en, ru, keys in groups:
         if not any(k in remaining for k in keys.split()):
             continue
+        if section == "Single":
+            # The multiline editor is sufficient for a new block. Do not lose
+            # legacy single-header values (including expressions) when editing.
+            rows.append('<div data-cp-single>')
         begin(section, en, ru)
         if section == "Debug":
             place("DebugMode")
             flags("DebugModeInput DebugModeResult")
         place(keys)
         end()
+        if section == "Single":
+            rows.append('</div>')
     place("SelectedProfile Result")
     if remaining:
         raise ValueError(f"{name} has unplaced controls {remaining.keys()}")
+    # BAS saves these alongside the action, independent of the user's local defaults.
+    # Only the height is written here. The runtime command never reads these values.
+    for key, widget in fields.items():
+        if "use_textarea:true" not in widget:
+            continue
+        opts = ('id:"' + key + 'WindowHeight",description:"",default_selector:"string",'
+                'disable_expression:true,disable_int:true,disable_type_chooser:true,value_string:""')
+        rows.append("<div hidden><%= _.template($('#input_constructor').html())({" + opts + "}) %></div>")
     rows.append('</div>')
     if "Headers" in fields:
         if op == "setheader":
@@ -253,6 +326,8 @@ def preferences(name, fields, label):
     """Provide safe per-action defaults. Persist control values only from explicit lists."""
     checks = sorted(CHECKS.intersection(fields))
     numbers = {key: limit for key, limit in NUMBERS.items() if key in fields}
+    if name == "WebsocketRecv":
+        numbers["Timeout"] = 3600
     variables = [key for key, widget in fields.items() if "#variable_constructor" in widget]
     choices = {"BodyMode", "Protocol", "Encoding", "Charset", "InputEncoding", "OutputEncoding",
                "KeyEncoding", "ProxyType", "Method", "ContentType", "Mode", "IPVersion", "Profile",

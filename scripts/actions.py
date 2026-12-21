@@ -9,9 +9,18 @@ from layout import CHECKS, INLINE, NUMBERS, PAIRS, REQUEST_OUTPUTS, VISIBLE, arr
 
 DEFAULT = "chrome-158-windows"
 # Only affects newly added blocks. Existing BAS projects restore values by the original field IDs.
-SAVED = {"Status": "SAVED_STATUS", "Content": "SAVED_CONTENT", "HeadersJson": "SAVED_HEADERS",
-         "Header": "SAVED_HEADER", "SelectedProfile": "IMPERSONATE"}
-
+SAVED = {
+    "Status": "SAVED_STATUS", "Content": "SAVED_CONTENT", "HeadersJson": "SAVED_HEADERS",
+    "Header": "SAVED_HEADER", "SelectedProfile": "IMPERSONATE", "Saved": "SAVED_COOKIES",
+    "Client": "CURRENT_HTTPCLIENT_INDEX", "Failed": "HTTP_CLIENT_WAS_ERROR",
+    "ResultThreadId": "THREAD_ID", "ThreadList": "THREAD_LIST",
+}
+ACTION_OUTPUTS = {
+    "Url": {"FinalUrl": "SAVED_URL"},
+    "GetHeaders": {"HeadersJson": "SAVED_ALL_HEADERS"},
+    "Error": {"Error": "HTTP_CLIENT_ERROR_STRING"},
+    "WebsocketRecv": {"WsOk": "WS_FRAME_READY", "Binary": "WS_FRAME_IS_BINARY", "Frame": "WS_FRAME_DATA"},
+}
 
 
 def js(value):
@@ -57,11 +66,16 @@ def generate(folder, profiles):
                     condition = (("<%= in" + VISIBLE[key] + " %> && ") if VISIBLE.get(key) in input_keys else "")
                     payload.append(key.lower() + ":" + condition + "<%= " + var + " %>")
                 continue
-            if key in NUMBERS:
-                minimum = -NUMBERS[key] if key in ("RandomMin", "RandomMax") else int(key == "Attempts")
+            if key in NUMBERS or (key == "Timeout" and op == "wsrecv"):
+                maximum = NUMBERS.get(key, 3600)
+                minimum = {"HeaderId": -1, "Timeout": 1, "Attempts": 1}.get(key, 0)
+                if key in ("RandomMin", "RandomMax"):
+                    minimum = -maximum
+                # Preserve the string selector on controls used by projects before 1.4.
+                selector = ',value_string:' + js(default) if key in ("Index", "HeaderId", "Timeout") else ",disable_string:true"
                 opts = ("id:" + js(key) + ",description:" + label(english, russian) +
-                        ',default_selector:"int",disable_string:true,value_number:' + default +
-                        ',min_number:' + str(minimum) + ',max_number:' + str(NUMBERS[key]))
+                        ',default_selector:"int"' + selector + ',value_number:' + default +
+                        ',min_number:' + str(minimum) + ',max_number:' + str(maximum))
             if op == "request" and key in PAIRS:
                 opts += ",dont_use_top:true,dont_use_col:true"
             opts += visible(key)
@@ -71,8 +85,12 @@ def generate(folder, profiles):
                 opts += ",disable_expression:true"
             if choices:
                 opts += ",variants:" + js(choices) + ",variants_are_text:true"
+            if key == "Code":
+                opts += ",disable_type_chooser:true"
             if key in ("Body", "Headers", "Key", "Code", "FormFields", "FormBuilder", "CustomPreset", "InputValidHeaders"):
-                height = 265 if op == "setheader" else (120 if key == "Body" or key == "Headers" and name == "Post" else 100)
+                height = 120 if key == "Body" or key == "Headers" and name == "Post" else 100
+                if op == "setheader":
+                    height = 267
                 opts += ",use_textarea:true,textarea_height:" + str(height)
                 if key == "Headers":
                     opts += ",disable_expression:true,disable_type_chooser:true,replace_linebreaks:true"
@@ -92,8 +110,10 @@ def generate(folder, profiles):
                 continue
             args.append(var + ":" + var + '.updated || \'""\'')
             expr = "String(<%= " + var + " %>)"
-            if key in NUMBERS or key in ("Timeout", "MaxRedirects", "Limit"):
+            if (key in NUMBERS and key not in ("HeaderId", "Index")) or key in ("Timeout", "MaxRedirects", "Limit"):
                 expr = "Number(" + expr + ")"
+            if op == "wssend" and key == "Encoding":
+                expr = '(' + expr + ' === "text" ? "utf8" : ' + expr + ')'
             if key == "Redirects":
                 expr = '(' + expr + '.toLowerCase() === "true")'
             if key == "Protocol":
@@ -104,7 +124,7 @@ def generate(folder, profiles):
                     payload.append('match:""')
                     key = "InputValidBody"
             if key in ("RetryDelay", "ContentLengthLimit", "WaitId", "Index", "CustomPreset", "Profile") and VISIBLE.get(key) in input_keys:
-                expr = '(<%= in' + VISIBLE[key] + ' %> ? ' + expr + ' : ' + ('0' if key in NUMBERS else '""') + ')'
+                expr = '(<%= in' + VISIBLE[key] + ' %> ? ' + expr + ' : ' + ('0' if key in NUMBERS and key != "Index" else '""') + ')'
             if key == "Charset" and op == "request":
                 expr = '(<%= inGetContent %> && (String(<%= inEncoding %>) !== "base64" || <%= inContentAsJson %>) ? ' + expr + ' : "")'
             if key in ("FormFields", "FormBuilder"):
@@ -158,6 +178,10 @@ def generate(folder, profiles):
             code = handlers.before() + code + handlers.after()
         if op == "settings":
             code.extend(handlers.configure())
+        if op == "updates":
+            code.append('log("CurlPro " + _cpResult.latest + "  " + _cpResult.link);')
+        if op == "examples":
+            code.append('log(_cpResult.text + "  " + _cpResult.link);')
         if op in ("reset", "configure"):
             code.append('if(typeof _curlproCallbacks !== "undefined"){delete _curlproCallbacks[_cpResult.index];}')
         if op == "tobrowser":
@@ -172,8 +196,8 @@ def generate(folder, profiles):
 
         for key, english, russian, expr in outputs:
             var = "out" + key
-            default_name = "SAVED_URL" if name == "Url" else SAVED.get(key, "CURLPRO_" + key.upper())
-            if default_name != "CURLPRO_" + key.upper() or len(outputs) == 1:
+            default_name = ACTION_OUTPUTS.get(name, {}).get(key, SAVED.get(key, "CURLPRO_" + key.upper()))
+            if (key in SAVED and key not in ("ResultThreadId", "ThreadList")) or len(outputs) == 1 or key == "Frame":
                 english, russian = "Variable to save the result", "Переменная, в которую сохранить результат"
             opts = "id:" + js(key) + ",description:" + label(english, russian)
             opts += ",default_variable:" + js(default_name)
@@ -185,9 +209,10 @@ def generate(folder, profiles):
             opts += help_text
             fields[key] = "<%= _.template($('#variable_constructor').html())({" + opts + "}) %>"
             value = 'this.$el.find("#' + key + '").val().toUpperCase()'
-            if VISIBLE.get(key) in input_keys:
+            if VISIBLE.get(key) in input_keys or key in ("ResultThreadId", "ThreadList"):
                 # Disabled outputs may contain an empty or unfinished variable name.
-                value = 'in' + VISIBLE[key] + ' ? ' + value + ' : "CURLPRO_' + key.upper() + '"'
+                enabled = "in" + VISIBLE[key] if key in VISIBLE else "(inAsyncMode || inWaitAsync)"
+                value = enabled + ' ? ' + value + ' : ' + js(default_name)
             if op == "crypt":
                 generate = '/^(rsa|ed25519)-generate$/.test(inAction.original)'
                 hidden = generate if key == "Result" else "!" + generate
@@ -278,7 +303,7 @@ def generate(folder, profiles):
                        ("Fail", "Call fail() on error", "Вызывать fail() при ошибке", "true", []),
                        ("Rollback", "Restore cookies on failure", "Восстанавливать cookies при ошибке", "true", []),
                        ("Attempts", "Maximum attempts", "Максимум попыток", "1", []),
-                       ("RetryDelay", "Retry delay (ms)", "Задержка перед повтором (мс)", "0", []),
+                       ("RetryDelay", "Retry delay (ms)", "Задержка перед повтором (мс)", "500", []),
                        ("Protocol", "HTTP protocol", "Протокол HTTP", "auto", ["auto", "http1", "h2", "h3"]),
                        ("Encoding", "Body format (request and response)", "Формат тела запроса и ответа",
                         "utf8", ["utf8", "base64"]),
@@ -329,9 +354,9 @@ def generate(folder, profiles):
             ("ProxyLogin", "Proxy login", "Логин прокси", "", []),
             ("ProxyPassword", "Proxy password (use a variable)", "Пароль прокси", "", [])])
     action("ClientId", "HTTP client index", "Индекс HTTP-клиента", "client",
-           "Choose a client in this BAS thread. An empty index returns the current one.",
-           "Выбирает клиент текущего потока. Пустое поле возвращает текущий индекс.",
-           [("Index", "Client index", "Индекс клиента", "", [str(n) for n in range(16)])],
+           "Choose a client in this BAS thread. Clear the switch to read the current index.",
+           "Выбирает клиент текущего потока. Снимите флажок, чтобы вернуть текущий индекс.",
+           [("Index", "Client index", "Индекс HTTP-клиента", "0", [])],
            [("Client", "Active client", "Текущий клиент", "_cpResult.index")])
     for name, en, ru, field, expr in [
         ("Url", "Current URL", "Текущий Url", "FinalUrl", '_cpResult.url || ""'),
@@ -385,11 +410,12 @@ def generate(folder, profiles):
     action("WebsocketSend", "Send WebSocket frame", "WebSocket отправить фрейм", "wssend",
            "Send UTF-8 text or a Base64-encoded binary message.", "Отправляет текст UTF-8 или двоичные данные из Base64.",
            [("Body", "Frame data", "Данные фрейма", "", []),
-            ("Encoding", "Frame type", "Тип фрейма", "utf8", ["utf8", "base64"]), timeout], ws_result)
+            ("Encoding", "Frame type", "Тип фрейма", "text", ["text", "base64", "utf8"]), timeout], ws_result)
     action("WebsocketRecv", "Receive WebSocket frame", "WebSocket получить фрейм", "wsrecv",
            "Binary messages are returned as Base64. A timeout closes the connection.",
            "Двоичные сообщения возвращаются в Base64. Тайм-аут закрывает соединение.",
-           [timeout], ws_result + [("Binary", "Binary frame", "Двоичный фрейм", "!!_cpResult.binary"),
+           [("Timeout", "Response timeout (seconds)", "Время ожидания ответа (секунды)", "5", [])],
+           ws_result + [("Binary", "Binary frame", "Двоичный фрейм", "!!_cpResult.binary"),
                                    ("Frame", "Frame data", "Данные фрейма", '_cpResult.body || ""')])
     action("WebsocketClose", "Close WebSocket", "Закрыть WebSocket", "wsclose",
            "Close the current WebSocket.", "Закрывает WebSocket текущего клиента.")
@@ -406,7 +432,7 @@ def generate(folder, profiles):
     action("Crypt", "Cryptographic operations", "Криптографические операции", "crypt",
            "UTF-8 input or Base64 ciphertext. Supply keys using local variables. See the README for formats.",
            "Ввод в UTF-8 или шифротекст Base64. Передавайте ключи через переменные. Форматы описаны в README.",
-           [("Action", "Operation", "Операция", "sha256", operations),
+           [("Action", "Operation", "Операция", "aes-gcm-encrypt", operations),
             ("Body", "Input data", "Входные данные", "", []),
             ("Key", "Key", "Ключ", "", []),
             ("Salt", "Salt", "Соль", "", []),

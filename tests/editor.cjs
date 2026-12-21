@@ -44,7 +44,7 @@ for (const action of manifest.actions) {
   global.record = field => {
     assert.ok(!values[field.id]);
     values[field.id] = field;
-    if (depth === 0) primary.push(field.id);
+    if (depth === 0 && !field.id.endsWith("WindowHeight")) primary.push(field.id);
   };
   _.template(read(action.interface))({});
   assert.equal(depth, 0);
@@ -65,6 +65,32 @@ for (const action of manifest.actions) {
   }
   if (action.name === "CurlPro_Proxy") assert.deepEqual(primary, ["Proxy", "ProxyType", "ProxyLogin", "ProxyPassword"]);
   if (action.name === "CurlPro_Content") assert.deepEqual(primary, ["ParseJson", "Content", "Charset"]);
+  if (action.name === "CurlPro_Settings") {
+    assert.equal(values.DebugCharLimit.value_number, 10000);
+    assert.equal(values.UseKeepAlive.checked, false);
+    assert.equal(values.SelectedProfile.default_variable, "IMPERSONATE");
+  }
+  if (action.name === "CurlPro_ClientId") {
+    assert.equal(values.Index.value_number, 0);
+    assert.equal(values.Client.default_variable, "CURRENT_HTTPCLIENT_INDEX");
+  }
+  if (action.name === "CurlPro_GetHeader") {
+    assert.deepEqual(primary, ["Name", "HeaderId", "Header"]);
+    assert.equal(values.HeaderId.value_number, -1);
+    assert.equal(values.HeaderId.min_number, -1);
+  }
+  if (action.name === "CurlPro_WebsocketRecv") {
+    assert.deepEqual(primary, ["Timeout", "WsOk", "Binary", "Frame"]);
+    assert.equal(values.Timeout.value_number, 5);
+    assert.equal(values.WsOk.default_variable, "WS_FRAME_READY");
+    assert.equal(values.Binary.default_variable, "WS_FRAME_IS_BINARY");
+    assert.equal(values.Frame.default_variable, "WS_FRAME_DATA");
+  }
+  if (action.name === "CurlPro_WebsocketSend") {
+    assert.equal(values.Encoding.value_string, "text");
+    assert.equal(values.WsSendFailOnError.checked, false);
+  }
+  if (action.name === "CurlPro_SaveCookies") assert.equal(values.ParseAsJson.checked, true);
   if (values.Profile) {
     assert.ok(values.Profile.variants.length >= 416);
     assert.ok(values.Profile.variants.includes(values.Profile.value_string));
@@ -91,6 +117,13 @@ for (const action of manifest.actions) {
   const select = "(function(){\n" + read(action.select) + "\n}).call(this)";
   if (values.CheckMatch) {
     values.CheckMatch.checked = true;
+    assert.equal(values.CheckResponseBody.checked, false);
+    assert.equal(values.NotContainsCode.checked, true);
+    assert.equal(values.NotContainsHeadersText.checked, true);
+    assert.equal(values.NotContainsBodyText.checked, true);
+    assert.equal(values.RetryDelay.value_number, 500);
+    assert.throws(() => vm.runInNewContext(select, editor), /Choose a response check/);
+    values.CheckResponseBody.checked = true;
     assert.throws(() => vm.runInNewContext(select, editor), /Enter the expected text/);
     assert.equal(script, undefined);
     values.CheckMatch.checked = false;
@@ -102,6 +135,10 @@ for (const action of manifest.actions) {
     assert.equal(lib, dll.name);
     assert.equal(dll.exportlist.find(x => x.name === fn).isasync, asyncCall);
     const input = JSON.parse(json);
+    assert(!Object.keys(input).some(k => k.endsWith("windowheight")));
+    if (input.op === "getheader") assert.equal(input.headerid, "-1");
+    if (input.op === "client" && values.Index) assert.equal(input.index, "0");
+    if (input.op === "wssend") assert.equal(input.encoding, "utf8");
     if (input.op === "configure") {
       assert.equal(input.timeout, 30);
       assert.equal(input.redirects, true);
@@ -151,6 +188,15 @@ for (const action of manifest.actions) {
     assert.equal(runtime.VAR_SAVED_STATUS, 0);
     assert.equal(runtime.VAR_SAVED_CONTENT, "");
     assert.equal(runtime.VAR_CURLPRO_ERROR, "timeout");
+    values.WaitAsync.checked = true;
+    values.ThreadList.default_variable = "PENDING_IDS";
+    values.ResultThreadId.default_variable = "DONE_ID";
+    vm.runInNewContext(select, editor);
+    runtime._result = () => '{"ok":true,"job":17,"jobs":[22]}';
+    vm.runInNewContext(script.replace(/\)!\s*\n/g, ");\n"), runtime);
+    assert.equal(runtime.VAR_DONE_ID, 17);
+    assert.equal(runtime.VAR_PENDING_IDS[0], 22);
+    values.WaitAsync.checked = false;
     values.ExecuteCallback.checked = true;
     inputs.Code = "response.body = response.body.toUpperCase()";
     inputs.BeforeRequestFunctionName = "Before";

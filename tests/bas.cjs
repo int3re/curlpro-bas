@@ -41,7 +41,12 @@ function action(suffix, args={}, check="true", reportName=suffix) {
   if (!action) throw Error(suffix);
   tested.add(action.name);
   const fields={}, params=[], values={};
-  if (["Get","Post","Request"].includes(suffix)) args={GetContent:true,GetHeaders:true,...args};
+  if (["Get","Post","Request"].includes(suffix)) {
+    // The historical tests opt into positive matching. New 1.4 actions
+    // start with all three rules disabled and "does not contain" selected.
+    args={GetContent:true,GetHeaders:true,CheckResponseBody:!!args.Match,
+      NotContainsBodyText:false,NotContainsCode:false,NotContainsHeadersText:false,...args};
+  }
   global._=_;
   global.tr=x=>x;
   global.record=f=>{fields[f.id]=f};
@@ -109,7 +114,7 @@ action("ClientId",{Index:"1"},"@CLIENT === 1");
 action("SetError",{Text:""});
 action("WasError",{},"!@FAILED");
 action("Get",{Url:base+"/set"},'@CONTENT === "set"');
-action("SaveCookies",{},'@SAVED === "default"');
+action("SaveCookies",{ParseAsJson:false},'@SAVED === "default"');
 action("Reset");
 action("Get",{Url:base+"/check"},'@CONTENT === "none"');
 action("RestoreCookies");
@@ -230,6 +235,26 @@ action("Crypt",{Action:"shake128",Body:"abc",DigestLength:16},
   '@RESULT === "5881092dd818bf5cf8a3ddb793fbcba7"',"SHAKE128");
 action("Crypt",{Action:"sha512-256",Body:"abc",OutputEncoding:"base64"},
   '@RESULT === "UwSOJoGUHvmbLim3a0x9q+TC0MY0/G1G4OLxMQfnryM="',"SHA512-256");
+// 1.4 defaults. Keep the earlier block IDs so upgrade tests can exercise both formats.
+action("ClientId", {}, "@CLIENT === 0", "InitialIndex");
+action("Settings", {DebugMode:true}, '@SELECTEDPROFILE.length > 0', "DebugLimit");
+action("SetHeader", {Headers:"X-Test: check14",HeadersWindowHeight:"324"}, "true", "HeaderEditor");
+action("Get", {Url:base+"/hello",CheckMatch:true,CheckResponseCode:true,NotContainsCode:true,
+  InputValidCodes:"400-599",CheckResponseBody:true,Match:"missing",NotContainsBodyText:true,
+  CheckResponseHeaders:true,NotContainsHeadersText:true,InputValidHeaders:"X-Missing:"},
+  '@STATUS === 201 && @CONTENT === "check14"', "ExcludeRules");
+action("GetHeader", {Name:"X-Answer"}, '@HEADER.indexOf("one") >= 0 && @HEADER.indexOf("two") >= 0', "AllValues");
+action("Proxy", {}, "true", "Direct");
+action("Get", {Url:base+"/hello"}, '@STATUS === 201 && @CONTENT === "check14"', "KeepHeaders");
+action("SaveCookies", {}, '@SAVED.snapshot === "default" && @SAVED.count === 0', "SnapshotMetadata");
+action("WebsocketOpen", {Url:"ws://127.0.0.1:18762/ws"}, '@WSOK', "OpenFrame");
+action("WebsocketSend", {Body:"text 1.4"}, '@WSOK', "TextMode");
+action("WebsocketRecv", {}, '@WSOK && !@BINARY && @FRAME === "text 1.4"', "ReadFrame");
+action("WebsocketClose", {}, "true", "CloseFrame");
+action("WebsocketSend", {Body:"closed"}, '!@WSOK && !!@ERROR', "FrameError");
+action("Get", {Url:base+"/hello",CheckMatch:true,CheckResponseBody:true,Match:"check14",
+  NotContainsBodyText:true,Fail:false}, '@STATUS === 0 && !!@ERROR', "RejectMatch");
+action("Reset", {}, "true", "FinalReset");
 result("finish","true");
 lines.push("})!");
 if(tested.size!==manifest.actions.length) throw Error("Coverage incomplete");
@@ -244,7 +269,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 197) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 227) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -266,6 +291,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 99 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 114 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

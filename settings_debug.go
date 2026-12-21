@@ -17,10 +17,10 @@ func prepareDebug(c *command) error {
 		return nil
 	}
 	if c.DebugCharLimit == 0 {
-		c.DebugCharLimit = 1024
+		c.DebugCharLimit = 10000
 	}
-	if c.DebugCharLimit < 64 || c.DebugCharLimit > 4096 {
-		return errors.New("debug limit must be 64..4096 characters")
+	if c.DebugCharLimit < 64 || c.DebugCharLimit > 10000 {
+		return errors.New("debug limit must be 64..10000 characters")
 	}
 	if c.DebugFilePath != "" {
 		path, _, err := settingsPath(c.DebugFilePath, true, 0)

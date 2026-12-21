@@ -29,10 +29,10 @@ def extend(op, inputs, outputs):
             check("DebugModeResult", "Response metadata", "Параметры ответа", True),
             check("DebugOnlyErrors", "Errors only", "Только ошибки"),
             check("DebugIgnoreConnectionErrors", "Ignore connection errors", "Пропускать ошибки соединения"),
-            field("DebugCharLimit", "Log entry limit", "Лимит символов на запись", "1024"),
+            field("DebugCharLimit", "Log entry limit", "Лимит символов на запись", "10000"),
             check("DebugToLog", "Write to BAS log", "Выводить в лог BAS", True),
             field("DebugFilePath", "Diagnostics file (.log, .jsonl)", "Файл отладки (.log, .jsonl)"),
-            check("UseKeepAlive", "Keep connections alive", "Повторно использовать соединения", True),
+            check("UseKeepAlive", "Keep connections alive", "Повторно использовать соединения"),
             field("GlobalBefore", "Global before-request function", "Функция BAS перед запросом"),
             field("GlobalAfter", "Global after-request function", "Функция BAS после запроса"),
             field("GlobalError", "Global error function", "Функция BAS при ошибке"),
@@ -53,12 +53,12 @@ def extend(op, inputs, outputs):
             field("ContentLengthLimit", "Body length limit (bytes, 0 inherits)", "Лимит тела в байтах (0 из настроек)", "0"),
             check("GetAllRedirectHeaders", "Include redirect headers", "Заголовки всех перенаправлений"),
             check("CheckResponseCode", "Check status", "Проверять статус"),
-            check("NotContainsCode", "Exclude codes", "Исключить коды"),
+            check("NotContainsCode", "Exclude codes", "Исключить коды", True),
             field("InputValidCodes", "Status codes or ranges", "Коды ответа, например 200, 202–204"),
-            check("CheckResponseBody", "Check body", "Проверять тело", True),
-            check("NotContainsBodyText", "Exclude body text", "Не содержит текст"),
+            check("CheckResponseBody", "Check body", "Проверять тело"),
+            check("NotContainsBodyText", "Exclude body text", "Не содержит текст", True),
             check("CheckResponseHeaders", "Check headers", "Проверять заголовки"),
-            check("NotContainsHeadersText", "Exclude header text", "Не содержит заголовок"),
+            check("NotContainsHeadersText", "Exclude header text", "Не содержит заголовок", True),
             field("InputValidHeaders", "Expected headers", "Заголовки для проверки"),
             field("ActionName", "Action name", "Название действия"),
             check("LogRetryErrors", "Log retry errors", "Лог ошибок при повторе"),
@@ -80,10 +80,10 @@ def extend(op, inputs, outputs):
     if op == "client":
         fields.append(check("SetClientIndex", "Set client index", "Установить индекс HTTP-клиента", True))
     if op == "savecookies":
-        fields.append(check("ParseAsJson", "Return snapshot metadata as JSON", "Вернуть сведения о снимке как JSON"))
+        fields.append(check("ParseAsJson", "Return snapshot metadata as JSON", "Вернуть сведения о снимке как JSON", True))
         results[0] = (*results[0][:3], "(<%= inParseAsJson %> ? {snapshot:_cpResult.snapshot,count:_cpResult.count} : _cpResult.snapshot)")
     if op == "wssend":
-        fields.append(check("WsSendFailOnError", "Fail on send error", "Вызывать fail() при ошибке отправки", True))
+        fields.append(check("WsSendFailOnError", "Fail on send error", "Вызывать fail() при ошибке отправки"))
     if op == "crypt":
         enc = ["auto", "utf8", "base64", "base64url", "hex"]
         fields.extend([

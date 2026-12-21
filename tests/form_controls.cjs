@@ -61,9 +61,13 @@ function openForm(name, storage, isedit) {
     AsyncMode: new Control(), WaitAsync: new Control(), RetryDelay_number: new Control("0"),
     Method: new Control("GET"), BodyMode: new Control("raw"), ContentType: new Control("application/json"),
     Status: new Control("CURLPRO_STATUS"), ProxyPassword: new Control(), Headers: new Control(),
-    Profile: new Control("chrome-158-windows"),
+    Profile: new Control("chrome-158-windows"), ThreadList: new Control("THREAD_LIST"),
+    HeadersWindowHeight: new Control(isedit ? "267" : ""),
+    NotContainsBodyText: new Control("", true),
+    CpNotContainsBodyTextyes: new Control("yes"), CpNotContainsBodyTextno: new Control("no"),
   };
   fields.Headers.style = {height: "100px"};
+  fields.Headers[0] = fields.Headers;
   const radios = ["raw", "pairs", "advanced"].map(value =>
     fields["CpBody" + value] = new Control(value, value === "raw"));
   const save = new Control("save"), reset = new Control("reset");
@@ -79,7 +83,9 @@ function openForm(name, storage, isedit) {
   const selectors = {Action: new Control("string"), Method: new Control("string"), Profile: new Control("string"),
     Url: new Control("string"), BodyMode: new Control("string"), RetryDelay: new Control("int"),
     ContentType: new Control("string")};
+  const jobs = new Control();
   root.find = panel.find = key => {
+    if (key === "[data-cp-jobs]") return jobs;
     if (key.startsWith("#")) return fields[key.slice(1)] || collection();
     if (key.startsWith("textarea")) return collection();
     if (key === 'input[name="CpBodyMode"]') return collection(radios);
@@ -94,6 +100,10 @@ function openForm(name, storage, isedit) {
   };
   const env = {
     URL, _GobalModel: {attributes: {isedit}},
+    ResizeObserver: class {
+      constructor(notify) { this.notify = notify; }
+      observe(field) { field.resize = this.notify; this.notify(); }
+    },
     window: {setTimeout: fn => fn(), localStorage: storage},
     $(key) {
       if (key instanceof Control) return key;
@@ -108,7 +118,7 @@ function openForm(name, storage, isedit) {
   else if (name === "Settings") load("profiles", env, name);
   else load("editor", env, config);
   load("preferences", env, config);
-  return {fields, save, reset, statuses, error, selectors, buttons, variants};
+  return {fields, save, reset, statuses, error, selectors, buttons, variants, jobs};
 }
 
 const data = {};
@@ -119,11 +129,25 @@ const storage = {
 };
 const first = openForm("Request", storage, false);
 const f = first.fields;
+// BAS verifies every unchanged field during an edit. Initial observer delivery,
+// opening a hidden section, and focusing an untouched editor must be read-only.
+assert.equal(f.HeadersWindowHeight.val(), "");
+f.Headers.resize();
+f.Headers.trigger("blur");
+assert.equal(f.HeadersWindowHeight.val(), "");
+assert.equal(first.jobs.visible, false);
+assert(f.CpNotContainsBodyTextno.checked);
+f.CpNotContainsBodyTextyes.prop("checked", true).trigger("change");
+assert(!f.NotContainsBodyText.checked && !f.CpNotContainsBodyTextno.checked);
+f.NotContainsBodyText.prop("checked", true).trigger("change");
+assert(f.CpNotContainsBodyTextno.checked && !f.CpNotContainsBodyTextyes.checked);
 f.Http1.prop("checked", true).trigger("change");
 f.Http3.prop("checked", true).trigger("change");
 assert.equal(f.Http1.checked, false);
 f.WaitAsync.prop("checked", true).trigger("change");
+assert.equal(first.jobs.visible, true);
 f.AsyncMode.prop("checked", true).trigger("change");
+assert.equal(first.jobs.visible, true);
 assert.equal(f.WaitAsync.checked, false);
 f.CpBodyraw.checked = false;
 f.CpBodypairs.prop("checked", true).trigger("change");
@@ -132,6 +156,8 @@ f.ContentType.val("application/json;token=SECRET");
 f.ProxyPassword.val("SECRET");
 f.Headers.val("SECRET");
 f.Headers.style.height = "234px";
+f.Headers.trigger("mouseup");
+assert.equal(f.HeadersWindowHeight.val(), "234");
 f.Url.val("https://example.com/SECRET");
 f.Status.val("MY_STATUS");
 f.Method.val("PUT");
@@ -140,6 +166,11 @@ first.save.trigger("click");
 assert(!JSON.stringify(data).includes("SECRET"));
 
 const edit = openForm("Request", storage, true).fields;
+assert.equal(edit.Headers.style.height, "267px");
+assert.equal(edit.HeadersWindowHeight.val(), "267");
+edit.Headers.style.height = "310px";
+edit.Headers.resize();
+assert.equal(edit.HeadersWindowHeight.val(), "310");
 assert.equal(edit.Method.val(), "GET");
 assert.equal(edit.BodyMode.val(), "raw");
 edit.BodyMode.val("advanced").trigger("change");
@@ -147,6 +178,7 @@ assert(edit.CpBodyadvanced.checked);
 
 const second = openForm("Request", storage, false);
 assert.equal(second.fields.Headers.style.height, "234px");
+assert.equal(second.fields.HeadersWindowHeight.val(), "234");
 assert.equal(second.fields.Headers.val(), "");
 assert.equal(second.fields.Status.val(), "MY_STATUS");
 assert.equal(second.fields.Method.val(), "PUT");
@@ -156,6 +188,7 @@ assert(second.fields.CpBodypairs.checked);
 assert.equal(openForm("Post", storage, false).fields.Method.val(), "GET");
 second.reset.trigger("click");
 assert.equal(second.fields.Headers.style.height, "100px");
+assert.equal(second.fields.HeadersWindowHeight.val(), "");
 assert.equal(second.fields.Status.val(), "CURLPRO_STATUS");
 assert.equal(second.fields.BodyMode.val(), "raw");
 assert.equal(second.fields.Method.val(), "GET");
@@ -211,6 +244,21 @@ for (const raw of [
   assert(!got.url && got.error && got.blocked, raw);
 }
 assert(!paste("https://example.com/").blocked);
+for (const [command, expected] of [
+  ["curl --request=PUT --url=https://example.com --json '{}'", "application/json"],
+  ["curl https://example.com -H 'Content-Type: text/plain; charset=UTF-8' -d 'test'", "text/plain"],
+  ['fetch("https://example.com/", {"method":"POST","headers":{"Content-Type":"application/octet-stream"}})', "application/octet-stream"],
+  ["POST /items HTTP/1.1\r\nHost: test.local\r\nContent-Type: multipart/form-data; boundary=a\r\n\r\n", "multipart/form-data"],
+  ["POST /items HTTP/1.1\r\nHost: test.local\r\n\r\nContent-Type: text/plain", ""],
+  ["curl https://example.com -H 'Content-Type: [[VARIABLE]]' -d 'test'", ""],
+]) {
+  form.fields.ContentType.val("");
+  assert(!paste(command).error);
+  assert.equal(form.fields.ContentType.val(), expected);
+}
+form.fields.ContentType.val("text/custom");
+paste("curl https://example.com --json '{}'");
+assert.equal(form.fields.ContentType.val(), "text/custom");
 assert(!paste("curl https://example.com/", "existing").blocked);
 form.selectors.Method.val("expression");
 assert.equal(paste("curl https://example.com/").url, "");

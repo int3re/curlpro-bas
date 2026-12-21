@@ -78,8 +78,6 @@ TIPS = {
     "ProxyLogin": ("Leave empty if authentication is not needed.", "Если авторизация не требуется, оставьте поле пустым."),
     "UseChromeHints": ("Allow additional hints requested via Accept-CH.", "Разрешить отправку дополнительных подсказок по запросу Accept-CH."),
     "ActionName": ("Optional name for error messages.", "Необязательное название действия для текста ошибки."),
-    "EnableDelay": ("Set a pause between attempts.", "Задать интервал между попытками."),
-    "LogRetryErrors": ("Log errors between attempts.", "Выводить ошибки повторных попыток в лог BAS."),
     "ProxyType": ("Use auto for a proxy URL containing a scheme.", "Если в URL прокси указана схема, выберите auto."),
     "ProxyPassword": ("Use a BAS variable for the password.", "Для пароля используйте переменную BAS."),
     "ParseJson": ("Convert a JSON response into a BAS object.", "Преобразовать JSON в объект BAS."),

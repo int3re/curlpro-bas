@@ -1,9 +1,20 @@
-// Import only literal HTTP(S) addresses and known methods. No code execution,
-// clipboard access outside a paste event, or copying of headers and body values.
+// Only literal HTTP(S) paths, supported methods and predefined media types.
+// Do not evaluate pasted code or retain arbitrary headers, body or query values.
 (function (config) {
+    function mediaType(value) {
+        if (typeof value !== "string") return "";
+        var type = value.split(";")[0].trim().toLowerCase();
+        return /^(application\/(?:json|x-www-form-urlencoded|octet-stream)|text\/plain|multipart\/form-data)$/.test(type) ? type : "";
+    }
+
+    function headerType(line) {
+        var match = /^content-type:[ \t]*([^\r\n]+)/i.exec(line);
+        return match ? mediaType(match[1]) : "";
+    }
+
     function parseCurl(text) {
         var tokens = text.replace(/(?:\\|\^)\r?\n/g, " ").match(/'[^']*'|"(?:\\.|[^"\\])*"|[^\s'"]+/g);
-        var url, method, hasBody = false;
+        var url, method, type = "", hasBody = false;
         if (!tokens) return null;
         function unquote(s) {
             if (!s || !/^['"]/.test(s)) return s;
@@ -14,12 +25,19 @@
             if (item === "-X" || item === "--request") {
                 method = unquote(tokens[++i]);
                 if (!method) return null;
-            } else if (/^-X[A-Z]+$/.test(item)) {
-                method = item.slice(2);
-            } else if (/^(?:-H|--header|-b|--cookie|-A|--user-agent|-e|--referer)$/.test(item)) {
+            } else if (/^(?:-X|--request=)[a-z]+$/i.test(item)) {
+                method = item.replace(/^(?:-X|--request=)/, "");
+            } else if (item === "-H" || item === "--header") {
+                if (!tokens[++i]) return null;
+                type = headerType(unquote(tokens[i])) || type;
+            } else if (/^--header=/.test(item)) {
+                type = headerType(item.slice(9) || unquote(tokens[++i])) || type;
+            } else if (/^(?:-b|--cookie|-A|--user-agent|-e|--referer)$/.test(item)) {
                 if (!tokens[++i]) return null;
             } else if (/^(?:-d|-F|--form|--data(?:-raw|-binary|-urlencode)?|--json)$/.test(item)) {
                 hasBody = true;
+                if (item === "--json" && !type) type = "application/json";
+                if ((item === "-F" || item === "--form") && !type) type = "multipart/form-data";
                 if (!tokens[++i]) return null;
             } else if (item === "-I" || item === "--head") {
                 method = "HEAD";
@@ -27,10 +45,10 @@
                 continue;
             } else {
                 if (url) return null;
-                url = item === "--url" ? unquote(tokens[++i]) : item;
+                url = item === "--url" || item === "--url=" ? unquote(tokens[++i]) : item.replace(/^--url=/, "");
             }
         }
-        return {url: url, method: method || (hasBody ? "POST" : "GET")};
+        return {url: url, method: method || (hasBody ? "POST" : "GET"), type: type};
     }
 
     function parseRequest(text) {
@@ -39,7 +57,9 @@
         if (fetch) {
             // Accept the JSON options used by "Copy as fetch". Reject JS expressions.
             var options = JSON.parse(fetch[3] || "{}");
-            return {url: fetch[2], method: options.method || "GET"};
+            var headers = options.headers || {};
+            var key = Object.keys(headers).filter(function (name) { return name.toLowerCase() === "content-type"; })[0];
+            return {url: fetch[2], method: options.method || "GET", type: key && mediaType(headers[key])};
         }
         var first = /^([A-Z]+)\s+(\S+)\s+HTTP\/[0-9.]+\r?$/m.exec(text);
         if (!first || first.index !== 0) return null;
@@ -49,7 +69,8 @@
             if (!host) return null;
             address = "https://" + host[1] + address;
         }
-        return {url: address, method: first[1]};
+        var type = /^content-type:[^\r\n]*/im.exec(text.split(/\r?\n\r?\n/)[0]);
+        return {url: address, method: first[1], type: type && headerType(type[0])};
     }
 
     function cleanRequest(text) {
@@ -63,14 +84,15 @@
         // No userinfo, escapes, BAS interpolation markers, or shell expressions.
         if (!/^https?:\/\/[a-z0-9.-]+(?::\d+)?(?:\/[a-z0-9._~/-]*)?$/i.test(address)) return null;
         var url = new URL(address);
-        return {method: method, url: url.origin + url.pathname};
+        return {method: method, url: url.origin + url.pathname, type: parsed.type};
     }
 
     function numberLines(field) {
         var gutter = document.createElement("span");
         gutter.setAttribute("aria-hidden", "true");
-        gutter.style.cssText = "position:absolute;top:1px;left:1px;width:36px;text-align:right;overflow:hidden;pointer-events:none;z-index:4;white-space:pre;color:#4794bc;font:11px/15px monospace";
-        field.style.cssText += ";font:11px/15px monospace;padding:4px 8px 4px 42px;white-space:pre;overflow:auto";
+        gutter.style.cssText = "position:absolute;top:1px;left:1px;width:38px;padding-right:6px;text-align:right;overflow:hidden;pointer-events:none;z-index:4;white-space:pre;color:#4794bc;font:11px/15px Consolas,monospace";
+        field.classList.add("cp-lined");
+        field.style.cssText += ";font:11px/15px Consolas,monospace;padding:0 6px 0 40px;white-space:pre;overflow:auto";
         field.parentNode.appendChild(gutter);
         function update() {
             if (!field.clientHeight) return;
@@ -80,8 +102,8 @@
             var lines = [], total = text.split("\n").length;
             for (var i = first + 1; i <= Math.min(total, first + count); ++i) lines.push(i);
             gutter.style.height = field.clientHeight + "px";
-            gutter.style.paddingTop = Math.max(0, 4 - field.scrollTop % 15) + "px";
             gutter.textContent = lines.join("\n");
+            gutter.scrollTop = field.scrollTop % 15;
         }
         $(field).on("input change scroll focus", update);
         if (typeof ResizeObserver !== "undefined") new ResizeObserver(update).observe(field);
@@ -92,13 +114,23 @@
         var root = $("#CpForm" + config.name);
         if (!root.length || root.data("cpEditor")) return;
         root.data("cpEditor", true);
-        root.find("textarea#Headers, textarea#Body, textarea#FormFields, textarea#FormBuilder").each(function () {
+        if (config.name === "SetHeader" && typeof _GobalModel !== "undefined" &&
+            _GobalModel.attributes && !_GobalModel.attributes.isedit) {
+            root.find("[data-cp-single]").hide();
+        }
+        root.find("textarea#Headers, textarea#Body, textarea#FormFields, textarea#FormBuilder, textarea#Code").each(function () {
             if (this.id === "Headers") this.placeholder = config.headerHint;
             if (this.id === "Body") {
                 this.placeholder = "";
                 // Keep expression mode available without a dedicated 34px row.
                 var chooser = $(this).closest(".input-group").find(".dropdown-input-type");
                 chooser.css({position:"absolute", right:"1px", top:"1px", width:"auto", zIndex:5});
+                chooser.addClass("cp-body-type");
+                function showType() {
+                    chooser.toggleClass("cp-expression", root.find('[data-selector-id="Body"]').text().trim() !== "string");
+                }
+                $(this).on("change blur", showType);
+                showType();
             }
             numberLines(this);
         });
@@ -118,6 +150,12 @@
                 if (root.find('[data-selector-id="Url"]').text().trim() !== "string" ||
                     root.find('[data-selector-id="Method"]').text().trim() !== "string") return;
                 root.find("#Method").val(parsed.method).trigger("change");
+                var contentType = root.find("#ContentType");
+                if (parsed.type && contentType.length &&
+                    root.find('[data-selector-id="ContentType"]').text().trim() === "string" &&
+                    (!contentType.val() || contentType.val() === contentType.prop("defaultValue"))) {
+                    contentType.val(parsed.type).trigger("change");
+                }
                 url.val(parsed.url).trigger("input").trigger("change");
             } catch (_) {
                 // Invalid JSON, unsupported command or URL. Keep the form unchanged.

@@ -19,6 +19,33 @@
         exclusive("AsyncMode", "WaitAsync");
         exclusive("WaitAsync", "AsyncMode");
 
+        if (control("ThreadList").length) {
+            var jobs = root.find("[data-cp-jobs]");
+            function jobOutputs() {
+                jobs.toggle(control("AsyncMode").prop("checked") || control("WaitAsync").prop("checked"));
+            }
+            control("AsyncMode").on("change", jobOutputs);
+            control("WaitAsync").on("change", jobOutputs);
+            jobOutputs();
+        }
+
+        ["NotContainsCode", "NotContainsBodyText", "NotContainsHeadersText"].forEach(function (name) {
+            var negative = control(name);
+            if (!negative.length) return;
+            var yes = control("Cp" + name + "yes"), no = control("Cp" + name + "no");
+            function reflect() {
+                yes.prop("checked", !negative.prop("checked"));
+                no.prop("checked", negative.prop("checked"));
+            }
+            function change() {
+                if (this.checked) negative.prop("checked", this.value === "no").trigger("change");
+            }
+            yes.on("change", change);
+            no.on("change", change);
+            negative.on("change", reflect);
+            reflect();
+        });
+
         var mode = control("BodyMode");
         if (mode.length) {
             var radios = root.find('input[name="CpBodyMode"]');
@@ -47,11 +74,12 @@
         });
         Object.keys(config.numbers).forEach(function (id) {
             register(id, "int", function (v) {
+                if (id === "HeaderId" && v === "-1") return true;
                 if (id === "RandomMin" || id === "RandomMax") {
                     return typeof v === "string" && /^-?\d{1,16}$/.test(v) && Math.abs(Number(v)) <= config.numbers[id];
                 }
-                return typeof v === "string" && /^\d{1,8}$/.test(v) &&
-                    Number(v) >= (id === "Attempts" ? 1 : 0) && Number(v) <= config.numbers[id];
+                return typeof v === "string" && /^\d{1,10}$/.test(v) &&
+                    Number(v) >= (id === "Attempts" || id === "Timeout" ? 1 : 0) && Number(v) <= config.numbers[id];
             });
         });
         config.variables.forEach(function (id) {
@@ -73,13 +101,36 @@
             if (c.kind === "check" || c.kind === "var") return true;
             return root.find('[data-selector-id="' + c.id + '"]').text().trim() === c.kind;
         }
-        var editors = (config.editors || []).map(function (id) {
-            var field = control(id);
-            return {key: id + "WindowHeight", field: field, initial: field.prop("style").height};
-        });
         function validHeight(value) {
             return typeof value === "number" && value >= 40 && value <= 1600 && value % 1 === 0;
         }
+        var editors = [];
+        (config.editors || []).forEach(function (id) {
+            var field = control(id), key = id + "WindowHeight", stored = control(key);
+            if (!field.length || !field.prop("style")) return;
+            var editor = {key: key, field: field, initial: field.prop("style").height};
+            editors.push(editor);
+            if (!stored.length) return;
+            var height = Number(stored.val());
+            if (editing && validHeight(height)) field.css("height", height + "px");
+            // ResizeObserver also fires on first layout and when a panel opens.
+            // Writing a height then breaks BAS's check for unchanged action data.
+            var previous = field.prop("style").height;
+            function remember() {
+                var current = field.prop("style").height;
+                if (current === previous) return;
+                var value = Math.round(parseFloat(current));
+                if (validHeight(value)) {
+                    stored.val(current === editor.initial ? "" : String(value));
+                    previous = current;
+                }
+            }
+            editor.remember = remember;
+            field.on("mouseup blur", remember);
+            if (typeof ResizeObserver !== "undefined" && field[0]) {
+                new ResizeObserver(remember).observe(field[0]);
+            }
+        });
         function collect() {
             var saved = {};
             editors.forEach(function (item) {
@@ -96,6 +147,7 @@
             editors.forEach(function (item) {
                 if (values === null) item.field.css("height", item.initial);
                 else if (validHeight(values[item.key])) item.field.css("height", values[item.key] + "px");
+                if (item.remember) item.remember();
             });
             controls.forEach(function (c) {
                 if (!literal(c)) return;
