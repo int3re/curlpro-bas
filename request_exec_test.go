@@ -109,6 +109,17 @@ func TestCancelRetryDelay(t *testing.T) {
 	}
 }
 func TestDestinationAndRetryLimits(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"con.txt", "NUL.json", "AuX .log", "COM9.data.bin", "LPT2.txt"} {
+		if _, err := localDestination(filepath.Join(dir, name)); err == nil {
+			t.Errorf("reserved destination accepted: %q", name)
+		}
+	}
+	for _, name := range []string{".response", "content.txt", "COM10.bin", "result.json"} {
+		if _, err := localDestination(filepath.Join(dir, name)); err != nil {
+			t.Errorf("ordinary file %q rejected: %v", name, err)
+		}
+	}
 	for _, name := range []string{"\\\\host\\share\\demo", "//host/share/file", "\\\\?\\C:\\demo", "\\\\.\\pipe\\demo", "C:relative", "demo.txt:stream", "demo:stream:$DATA", "NUL", "CON.txt", "PRN", "COM1", "LPT1.txt", "BAD\x00PATH", "demo/"} {
 		if _, err := localDestination(name); err == nil {
 			t.Errorf("path unexpectedly accepted: %q", name)

@@ -41,7 +41,18 @@ func localDestination(path string) (string, error) {
 			return false
 		}
 		part := strings.TrimLeft(p[len(filepath.VolumeName(p)):], "/\\")
-		return part == "" || filepath.IsLocal(part)
+		if part != "" && !filepath.IsLocal(part) {
+			return false
+		}
+		// IsLocal("CON.txt") depends on the Windows version. Check the
+		// unadorned stem too, including for parent directory components.
+		for _, component := range strings.Split(filepath.ToSlash(part), "/") {
+			stem, _, _ := strings.Cut(component, ".")
+			if stem = strings.TrimRight(stem, " "); stem != "" && !filepath.IsLocal(stem) {
+				return false
+			}
+		}
+		return true
 	}
 	if !local(absolute) {
 		return "", invalid
