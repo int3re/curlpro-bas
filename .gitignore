@@ -1,0 +1,8 @@
+/dist/
+/assets/profiles/
+__pycache__/
+*.pyc
+*.exe
+*.dll
+*.h
+node_modules/

@@ -1,0 +1,127 @@
+name: Build and release BAS module
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bas-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+      CGO_ENABLED: "1"
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check latest stable curlPro
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = gh api repos/int3re/curlpro/releases/latest --jq .tag_name
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read curlPro releases' }
+          python scripts/sync_core.py $tag
+      - id: plan
+        name: Determine release version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content version.txt -Raw).Trim()
+          $published = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot list releases' }
+          $publish = $published -notcontains "v$version.0" -and $env:GITHUB_REF -eq 'refs/heads/main'
+          "publish=$($publish.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          $build = $publish -or $env:GITHUB_EVENT_NAME -ne 'schedule'
+          "build=$($build.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - name: Build module and check Go code
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          python scripts/build.py
+          if ($LASTEXITCODE) { exit 1 }
+          go vet -tags nofoxio ./...
+          if ($LASTEXITCODE) { exit 1 }
+          go test -tags nofoxio -v ./...
+      - name: Verify upgrade and downgrade handling
+        if: steps.plan.outputs.build == 'true'
+        run: python tests/test_sync.py
+      - name: Test DLL and package
+        if: steps.plan.outputs.build == 'true'
+        run: python tests/test_dll.py
+      - name: Test BAS editor templates
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit 1 }
+          node tests/editor.cjs
+      - name: Test installer in a temporary directory
+        if: steps.plan.outputs.build == 'true'
+        run: ./tests/installer.ps1
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.build == 'true'
+        with:
+          name: CurlPro-BAS
+          if-no-files-found: error
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+            version.txt
+            go.mod
+            go.sum
+
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: CurlPro-BAS
+          path: staged
+      - name: Publish only the tested build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          cp staged/{go.mod,go.sum,version.txt} .
+          version=$(tr -d '\r\n' < version.txt)
+          core=$(awk '$1 == "replace" && $4 == "github.com/int3re/curlpro" {print $5}' go.mod | tr -d '\r')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+$ && "$core" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          (cd staged/dist && sha256sum -c "CurlPro-BAS-$version.zip.sha256")
+          git add go.mod go.sum version.txt
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update curlPro to $core for BAS $version"
+            git push origin HEAD:main
+          fi
+          gh release create "v$version.0" --target "$(git rev-parse HEAD)" \
+            --title "CurlPro BAS $version · curlPro $core" \
+            --notes "Модуль BrowserAutomationStudio для Windows x64. Ядро [curlPro $core](https://github.com/int3re/curlpro/releases/tag/$core). Импортируйте ZIP через менеджер модулей BAS. [Установка и обновление](https://github.com/int3re/curlpro-bas#установка)." \
+            "staged/dist/CurlPro-BAS-$version.zip" "staged/dist/CurlPro-BAS-$version.zip.sha256" Update-CurlProBAS.ps1

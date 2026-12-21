@@ -1,0 +1,5 @@
+{
+  "name": "curlpro-bas-template-tests",
+  "private": true,
+  "devDependencies": { "underscore": "1.3.3" }
+}
