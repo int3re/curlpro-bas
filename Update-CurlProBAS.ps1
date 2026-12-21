@@ -77,6 +77,7 @@ try {
     $version = Get-CurlProModuleVersion $new
     if ($latest -and $version -ne $latest) { throw 'Version mismatch.' }
     if (-not (Test-Path -LiteralPath (Join-Path $new 'curlpro_bas64.dll') -PathType Leaf)) { throw 'Missing DLL.' }
+    if ($version -ge [version]'1.1' -and -not (Test-Path -LiteralPath (Join-Path $new 'curlpro_core64.dll') -PathType Leaf)) { throw 'Missing core DLL.' }
     if ($version -le $current -or $CheckOnly) {
         Write-Output "CurlPro BAS installed $current, archive $version"
         return

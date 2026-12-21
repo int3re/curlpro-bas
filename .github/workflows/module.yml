@@ -74,6 +74,8 @@ jobs:
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { exit 1 }
           node tests/editor.cjs
+          if ($LASTEXITCODE) { exit 1 }
+          node tests/bas.cjs CurlPro-Integration
       - name: Test installer in a temporary directory
         if: steps.plan.outputs.build == 'true'
         run: ./tests/installer.ps1
@@ -125,5 +127,5 @@ jobs:
           fi
           gh release create "v$version.0" --target "$(git rev-parse HEAD)" \
             --title "CurlPro BAS $version · curlPro $core" \
-            --notes "Модуль BrowserAutomationStudio для Windows x64. Ядро [curlPro $core](https://github.com/int3re/curlpro/releases/tag/$core). Импортируйте ZIP через менеджер модулей BAS. [Установка и обновление](https://github.com/int3re/curlpro-bas#установка)." \
+            --notes "Модуль BrowserAutomationStudio для Windows x64. Ядро [curlPro $core](https://github.com/int3re/curlpro/releases/tag/$core). Импортируйте ZIP целиком, обе DLL должны оставаться вместе. [Изменения](https://github.com/int3re/curlpro-bas/blob/v$version.0/CHANGELOG.md) · [Установка и обновление](https://github.com/int3re/curlpro-bas#установка)." \
             "staged/dist/CurlPro-BAS-$version.zip" "staged/dist/CurlPro-BAS-$version.zip.sha256" Update-CurlProBAS.ps1

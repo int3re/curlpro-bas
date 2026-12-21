@@ -121,8 +121,10 @@ def main():
     licenses(lib)
     subprocess.run(["go", "build", "-tags", "nofoxio", "-trimpath", "-buildvcs=false",
                     "-buildmode=c-shared", "-ldflags", f"-s -w -X main.version={VERSION}",
-                    "-o", str(MODULE / "curlpro_bas64.dll"), "."], check=True)
-    (MODULE / "curlpro_bas64.h").unlink()
+                    "-o", str(MODULE / "curlpro_core64.dll"), "."], check=True)
+    (MODULE / "curlpro_core64.h").unlink()
+    subprocess.run([go("env", "CC"), "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", "-s", "-shared",
+                    "bridge/bas.c", "-o", str(MODULE / "curlpro_bas64.dll")], check=True)
     archive = DIST / f"CurlPro-BAS-{VERSION}.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for file in sorted(MODULE.rglob("*")):

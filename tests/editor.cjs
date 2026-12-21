@@ -10,7 +10,8 @@ const manifest = JSON.parse(read("manifest.json"));
 const dll = manifest.dll[0];
 
 assert.equal(_.VERSION, "1.3.3");
-assert.equal(manifest.actions.length, 10);
+assert.equal(manifest.actions.length, 31);
+assert.equal(new Set(manifest.actions.map(a => a.name)).size, 31);
 assert.ok(fs.existsSync(path.join(root, dll.filename64)));
 assert.equal(manifest.name, "CurlPro");
 
@@ -38,6 +39,7 @@ for (const action of manifest.actions) {
 
   let script;
   const inputs = {Url: "http://localhost/test", Body: "Текст '\"\\\n", Name: "X-Test"};
+  if (values.Origin) inputs.Name = "curlpro_pref_theme";
   const editor = {
     _, $, tr, action, DisableIfAdd: false, loader: {GetAdditionalData: () => ""},
     $el: {find: id => ({val: () => values[id.slice(1)].default_variable})},
@@ -64,17 +66,26 @@ for (const action of manifest.actions) {
       assert.equal(input.url, inputs.Url);
       if (values.Body) assert.equal(input.body, inputs.Body);
     }
-    return JSON.stringify({ok:true});
+    if (input.op === "frombrowser") {
+      const pref = JSON.parse(input.page);
+      assert.equal(pref.value, "blue");
+      assert.equal(pref.name, inputs.Name);
+    }
+    return JSON.stringify({ok:true, origin:"https://example.com",preference:"curlpro_pref_theme=green; Path=/"});
   };
+  let pageResult;
+  const page = {location:{origin:"https://example.com"},document:{cookie:"curlpro_pref_theme=blue"}};
   const runtime = {
+    page: () => ({script: code => { pageResult = vm.runInNewContext(code, page); }}),
     native_async: invoke(true), native: invoke(false),
-    _result: () => '{"ok":true,"body":"Тест","status":201}',
+    _result: () => pageResult || '{"ok":true,"body":"Тест","status":201}',
     fail: msg => assert.fail(msg),
   };
   // BAS adds ! to suspend an async call. The test callback replies synchronously.
   const source = script.replace(/\)!\s*\n/g, ");\n");
   vm.runInNewContext(source, runtime);
-  if (values.Status) {
+  if (action.name === "CurlPro_RestoreBrowserCookies") assert.equal(pageResult, "ok");
+  if (values.Status && values.Url) {
     assert.equal(runtime.VAR_CURLPRO_STATUS, 201);
     assert.equal(runtime.VAR_CURLPRO_CONTENT, "Тест");
     runtime._result = () => '{"ok":false,"error":"timeout"}';

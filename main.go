@@ -3,19 +3,7 @@ package main
 /*
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 typedef char* (*ResizeFunction)(int,void*);
-static inline void pin_module(void) {
-#ifdef _WIN32
-    // A Go runtime cannot be unloaded safely while the host is running.
-    HMODULE h;
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                       (LPCSTR)&pin_module, &h);
-#endif
-}
 static inline int stopping(volatile unsigned char *p) { return p && *p; }
 static inline int reply(ResizeFunction resize, void *target, void *bytes, int len) {
     char *buf = resize(len, target);
@@ -39,15 +27,6 @@ import (
 // BAS owns the handles. No Go pointer crosses the ABI between invocations.
 var threads sync.Map
 
-//export StartDll
-func StartDll() unsafe.Pointer {
-	C.pin_module()
-	return C.malloc(1)
-}
-
-//export EndDll
-func EndDll(p unsafe.Pointer) { C.free(p) }
-
 //export StartThread
 func StartThread() unsafe.Pointer {
 	p := C.malloc(1)
@@ -66,9 +45,6 @@ func EndThread(p unsafe.Pointer) {
 		C.free(p)
 	}
 }
-
-//export IddleThread
-func IddleThread(p unsafe.Pointer) {}
 
 func dispatch(p unsafe.Pointer, input string, stop *C.uchar) (out result) {
 	defer func() {
@@ -91,7 +67,7 @@ func dispatch(p unsafe.Pointer, input string, stop *C.uchar) (out result) {
 		return result{"ok": false, "error": err.Error()}
 	}
 	ctx := context.Background()
-	if stop != nil && (c.Op == "request" || c.Op == "updates") {
+	if stop != nil && (c.Op == "request" || c.Op == "updates" || c.Op == "wsopen" || c.Op == "wsrecv" || c.Op == "wssend") {
 		if C.stopping(stop) != 0 {
 			return result{"ok": false, "error": "cancelled"}
 		}

@@ -80,6 +80,27 @@ def call(dll, instance, thread, data, stop=None):
     return json.loads(output.raw)
 
 
+class LoaderTests(unittest.TestCase):
+    def test_bas_probe_does_not_start_go(self):
+        # Qt probes modules and immediately unloads them, sometimes from two
+        # different paths. Never initialize Go during that cycle.
+        kernel = c.WinDLL("kernel32", use_last_error=True)
+        for func in (kernel.LoadLibraryW, kernel.GetModuleHandleW):
+            func.argtypes = [c.c_wchar_p]
+            func.restype = c.c_void_p
+        kernel.FreeLibrary.argtypes = [c.c_void_p]
+        kernel.FreeLibrary.restype = c.c_int
+        path = ROOT / "dist/CurlPro/curlpro_bas64.dll"
+        for _ in range(128):
+            h = kernel.LoadLibraryW(str(path))
+            self.assertTrue(h, c.get_last_error())
+            try:
+                self.assertFalse(kernel.GetModuleHandleW("curlpro_core64.dll"))
+            finally:
+                self.assertTrue(kernel.FreeLibrary(h))
+            self.assertFalse(kernel.GetModuleHandleW(str(path)))
+
+
 class ModuleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -118,7 +139,7 @@ class ModuleTests(unittest.TestCase):
             for name in z.namelist():
                 self.assertTrue(name.startswith("CurlPro/"))
                 self.assertEqual(z.read(name), (ROOT / "dist" / name).read_bytes())
-            self.assertEqual([n for n in z.namelist() if n.endswith(".dll")], ["CurlPro/curlpro_bas64.dll"])
+            self.assertEqual([n for n in z.namelist() if n.endswith(".dll")], ["CurlPro/curlpro_bas64.dll", "CurlPro/curlpro_core64.dll"])
 
     def test_versions_and_profiles(self):
         meta = self.run_op("version")
@@ -186,6 +207,50 @@ class ModuleTests(unittest.TestCase):
             result = call(self.lib, self.instance, self.thread, data)
             self.assertFalse(result["ok"])
             self.assertTrue(result["error"])
+
+    def test_response_and_clients(self):
+        self.run_op("client", index="3")
+        response = self.get("/redirect")
+        self.assertEqual(self.run_op("getstatus")["status"], 200)
+        self.assertEqual(self.run_op("url")["url"], self.url + "/done")
+        self.assertEqual(self.run_op("content")["body"], response["body"])
+        self.assertEqual(self.run_op("getheaders")["headers"], response["headers"])
+        self.assertEqual(self.run_op("getheader", name="x-EXAMPLE")["value"], "ok")
+        self.assertEqual(self.run_op("getheader", name="X-Example", headerid="1")["value"], "")
+        self.run_op("seterror", text="sample")
+        self.assertTrue(self.run_op("waserror")["failed"])
+        self.run_op("client", index="2")
+        self.assertFalse(self.run_op("waserror")["failed"])
+        self.assertIsNone(self.run_op("getstatus")["status"])
+        self.run_op("client", index="3")
+        self.assertEqual(self.run_op("error")["message"], "sample")
+        bad = call(self.lib, self.instance, self.thread, dict(op="request", method="GET", url="invalid"))
+        self.assertFalse(bad["ok"])
+        self.assertIsNone(self.run_op("content")["body"])
+        self.assertTrue(self.run_op("waserror")["failed"])
+        self.get("/missing")
+        self.assertFalse(self.run_op("waserror")["failed"])
+
+    def test_cookie_snapshots(self):
+        self.get("/set")
+        saved = self.run_op("savecookies", snapshot="first")
+        self.assertNotIn("apple", json.dumps(saved))
+        self.run_op("reset")
+        self.assertNotIn("cookie", self.headers())
+        self.run_op("restorecookies", snapshot="first", mode="replace")
+        self.assertIn("fruit=apple", self.headers()["cookie"])
+        self.run_op("client", index="1")
+        self.assertFalse(call(self.lib, self.instance, self.thread, dict(op="restorecookies", snapshot="first"))["ok"])
+
+    def test_project_preference(self):
+        name = "curlpro_pref_theme"
+        data = dict(op="frombrowser", origin=self.url, name=name,
+                    page=json.dumps(dict(origin=self.url, name=name, value="dark", found=True)))
+        self.assertTrue(call(self.lib, self.instance, self.thread, data)["ok"])
+        result = self.run_op("tobrowser", origin=self.url, name=name)
+        self.assertIn("curlpro_pref_theme=dark", result["preference"])
+        for change in (dict(origin="https://example.com"), dict(name="unrelated"), dict(page="{}")):
+            self.assertFalse(call(self.lib, self.instance, self.thread, data | change)["ok"])
 
     def test_stop(self):
         flag = c.c_ubyte(0)

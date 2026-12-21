@@ -17,13 +17,11 @@ def generate(folder, profiles):
         localize[en] = {"ru": ru}
         return "tr(" + js(en) + ")"
 
-    def action(name, en, ru, op, help_en, help_ru, inputs=(), outputs=(), method=None):
+    def action(name, en, ru, op, help_en, help_ru, inputs=(), outputs=()):
         base = "CurlPro_" + name
         ui = ['<div class="container-fluid">']
         select, args, preview = [], [], []
         payload = ['op:' + js(op)]
-        if method:
-            payload.append("method:" + js(method))
 
         for key, english, russian, default, choices in inputs:
             opts = "id:" + js(key) + ",description:" + label(english, russian)
@@ -33,28 +31,52 @@ def generate(folder, profiles):
             ui.append("<%= _.template($('#input_constructor').html())({" + opts + "}) %>")
             var = "in" + key
             select.append(f'var {var} = GetInputConstructorValue("{key}",loader);')
-            if key in ("Url", "Name", "Method", "Timeout", "Redirects"):
+            if key in ("Url", "Method", "Timeout", "Redirects") or (key == "Name" and op != "setheader"):
                 select.append('if(!' + var + '.original.length){Invalid(' +
                               label("Required field", "Обязательное поле") + ' + " ' + key + '");return;}')
             args.append(var + ":" + var + '.updated || \'""\'')
             expr = "String(<%= " + var + " %>)"
-            if key == "Timeout":
+            if key in ("Timeout", "ConnectTimeout", "MaxRedirects", "Limit"):
                 expr = "Number(" + expr + ")"
-            if key == "Redirects":
+            if key in ("Redirects", "DefaultHeaders"):
                 expr = '(' + expr + '.toLowerCase() === "true")'
-            payload.append(key.lower() + ":" + expr)
+            if key not in ("GetContent", "GetStatus", "GetHeaders"):
+                payload.append(key.lower() + ":" + expr)
             if key in ("Profile", "Method", "Url", "Name"):
                 preview.append("<prop name='" + key + "' />")
 
-        async_call = op in ("request", "updates")
+        async_call = op in ("request", "updates", "wsopen", "wssend", "wsrecv", "wsclose", "crypt")
+        if op == "frombrowser":
+            payload.append("page:String(_result())")
         data = "JSON.stringify({" + ",".join(payload) + "})"
         if async_call:
             code = ['native_async("curlprobas","call",' + data + ')!',
                     'var _cpResult = JSON.parse(_result());']
         else:
             code = ['var _cpResult = JSON.parse(native("curlprobas","sync_call",' + data + '));']
-        if op != "request":
+        if op == "frombrowser":
+            read_pref = """(function(n,origin){
+                if(location.origin!==origin || !/^curlpro_pref_[a-zA-Z0-9_]{1,64}$/.test(n))return '{}';
+                var items=document.cookie.split(/; */);
+                for(var i=0;i<items.length;i++){
+                    if(items[i].indexOf(n+'=')===0)
+                        return JSON.stringify({origin:location.origin,name:n,found:true,value:items[i].slice(n.length+1)});
+                }
+                return '{}';
+            })"""
+            code.insert(0, "page().script(" + js(read_pref) +
+                        " + '(' + JSON.stringify(String(<%= inName %>)) + ',' + JSON.stringify(String(<%= inOrigin %>)) + ')')!")
+        if op not in ("request", "wsrecv", "wssend", "wsopen"):
             code.append('if (!_cpResult.ok) { fail(_cpResult.error); }')
+        if op == "tobrowser":
+            write_pref = """(function(origin,pref){
+                if(location.origin!==origin)return 'wrong origin';
+                document.cookie=pref;
+                return document.cookie.split(/; */).indexOf(pref.split(';')[0])>=0?'ok':'preference rejected';
+            })"""
+            code.extend(["page().script(" + js(write_pref) +
+                         " + '(' + JSON.stringify(_cpResult.origin) + ',' + JSON.stringify(_cpResult.preference) + ')')!",
+                         'if (String(_result()) !== "ok") { fail("Could not write browser preference"); }'])
 
         for key, english, russian, expr in outputs:
             var = "out" + key
@@ -65,7 +87,11 @@ def generate(folder, profiles):
             select.append('if(!/^[A-Z0-9_А-ЯЁ]+$/.test(' + var + ')){Invalid(' +
                           label("Invalid variable name", "Неверное имя переменной") + ');return;}')
             args.append(var + ':"VAR_" + ' + var)
-            code.append("<%= " + var + " %> = " + expr + ";")
+            assignment = "<%= " + var + " %> = " + expr + ";"
+            if op == "request" and key in ("Content", "Status", "HeadersJson"):
+                control = "inGet" + key.replace("Json", "")
+                assignment = 'if (String(<%= ' + control + ' %>).toLowerCase() !== "false") { ' + assignment + " }"
+            code.append(assignment)
         if outputs:
             preview.append("<prop name='" + outputs[0][0] + "' is_variable='true' />")
 
@@ -84,28 +110,36 @@ def generate(folder, profiles):
                             code=[dict(name=base + "_code", file=f"internal/{base}_code.js")],
                             template=" → ".join(preview) or en))
 
-    action("Configure", "Configure session", "Настроить сессию", "configure",
+    for action_id, en, ru in (("Configure", "Configure session", "Настроить сессию"),
+                              ("Settings", "Settings", "Настройки")):
+        action(action_id, en, ru, action_id.lower(),
            "Starts a fresh session in this thread. An empty proxy uses a direct connection.",
            "Создаёт новую сессию для текущего потока. Пустое поле прокси означает прямое соединение.",
            [("Profile", "curlPro profile", "Профиль curlPro", DEFAULT, profiles),
             ("Proxy", "Proxy URL (optional)", "URL прокси (необязательно)", "", []),
             ("Timeout", "Timeout in seconds (1–3600)", "Тайм-аут в секундах (1–3600)", "30", []),
-            ("Redirects", "Follow redirects", "Следовать перенаправлениям", "true", ["true", "false"])])
+            ("Redirects", "Follow redirects", "Следовать перенаправлениям", "true", ["true", "false"]),
+            ("MaxRedirects", "Maximum redirects (1–100)", "Максимум перенаправлений (1–100)", "20", []),
+            ("ConnectTimeout", "Connection timeout (0 inherits total)", "Тайм-аут соединения (0 для общего)", "0", []),
+            ("Limit", "Response limit in MiB (1–64)", "Лимит ответа в МиБ (1–64)", "16", []),
+            ("DefaultHeaders", "Profile headers", "Заголовки профиля", "true", ["true", "false"])])
 
     for name, en, ru, method in (("Get", "GET", "GET-запрос", "GET"),
                                   ("Post", "POST", "POST-запрос", "POST"),
                                   ("Request", "HTTP request", "HTTP-запрос", None)):
-        fields = []
-        if not method:
-            fields.append(("Method", "HTTP method", "Метод HTTP", "GET",
-                           ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]))
+        methods = {"GET": ["GET", "HEAD", "OPTIONS", "DELETE"], "POST": ["POST", "PUT", "PATCH", "DELETE"]}
+        fields = [("Method", "HTTP method", "Метод HTTP", method or "GET",
+                   methods.get(method, ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]))]
         fields.append(("Url", "Request URL", "Адрес запроса", "", []))
         if method != "GET":
             fields.append(("Body", "Request body", "Тело запроса", "", []))
-        fields.extend([("Headers", "Request headers (JSON object)", "Заголовки запроса (JSON-объект)", "{}", []),
+        fields.extend([("Headers", "Request headers (JSON or lines)", "Заголовки запроса (JSON или строки)", "{}", []),
                        ("Protocol", "HTTP protocol", "Протокол HTTP", "auto", ["auto", "http1", "h2", "h3"]),
                        ("Encoding", "Body format (request and response)", "Формат тела запроса и ответа",
-                        "utf8", ["utf8", "base64"])])
+                        "utf8", ["utf8", "base64"]),
+                       ("GetContent", "Save body", "Сохранять тело ответа", "true", ["true", "false"]),
+                       ("GetStatus", "Save status", "Сохранять код ответа", "true", ["true", "false"]),
+                       ("GetHeaders", "Save headers", "Сохранять заголовки", "true", ["true", "false"])])
         action(name, en, ru, "request",
                "Returns status 0 and a message on transport errors. HTTP errors keep their status and body.",
                "При ошибке соединения возвращает статус 0 и сообщение. Для HTTP-ошибок сохраняет код и тело ответа.",
@@ -115,12 +149,13 @@ def generate(folder, profiles):
                          "JSON.stringify(_cpResult.headers || {})"),
                         ("FinalUrl", "Final URL", "Конечный URL", '_cpResult.url || ""'),
                         ("Proto", "Response protocol", "Протокол ответа", '_cpResult.protocol || ""'),
-                        ("Error", "Error message", "Текст ошибки", '_cpResult.error || ""')], method)
+                        ("Error", "Error message", "Текст ошибки", '_cpResult.error || ""')])
 
     action("SetHeader", "Set header", "Установить заголовок", "setheader",
            "Applies to subsequent requests in this thread.", "Применяется к следующим запросам потока.",
            [("Name", "Header name", "Имя заголовка", "", []),
-            ("Value", "Header value", "Значение заголовка", "", [])])
+            ("Value", "Header value", "Значение заголовка", "", []),
+            ("Headers", "Header list (JSON or lines)", "Список заголовков (JSON или строки)", "", [])])
     action("ClearHeaders", "Clear headers", "Очистить заголовки", "clearheaders",
            "Removes custom session headers.", "Удаляет добавленные заголовки сессии.")
     action("Reset", "Reset session", "Сбросить сессию", "reset",
@@ -140,4 +175,83 @@ def generate(folder, profiles):
            outputs=[("Available", "Update available", "Доступно обновление", "_cpResult.available"),
                     ("Latest", "Latest release", "Последний релиз", "_cpResult.latest"),
                     ("Link", "Release URL", "Ссылка на релиз", "_cpResult.link")])
+    action("Proxy", "Proxy", "Прокси", "proxy",
+           "Start a new session with the selected proxy. Leave empty for direct access.",
+           "Создаёт новую сессию с указанным прокси. Пустое поле включает прямое соединение.",
+           [("Proxy", "Proxy URL or host and port", "URL прокси или адрес с портом", "", []),
+            ("ProxyType", "Proxy type", "Тип прокси", "auto", ["auto", "http", "https", "socks5"]),
+            ("ProxyLogin", "Proxy login", "Логин прокси", "", []),
+            ("ProxyPassword", "Proxy password (use a variable)", "Пароль прокси (используйте переменную)", "", [])])
+    action("ClientId", "HTTP client index", "Индекс HTTP-клиента", "client",
+           "Choose a client in this BAS thread. An empty index returns the current one.",
+           "Выбирает клиент текущего потока. Пустое поле возвращает текущий индекс.",
+           [("Index", "Client index", "Индекс клиента", "", [str(n) for n in range(16)])],
+           [("Client", "Active client", "Текущий клиент", "_cpResult.index")])
+    for name, en, ru, field, expr in [
+        ("Url", "Current URL", "Текущий URL", "FinalUrl", '_cpResult.url || ""'),
+        ("Content", "Response content", "Содержание ответа", "Content", '_cpResult.body || ""'),
+        ("GetHeaders", "Get headers", "Все заголовки ответа", "HeadersJson", "JSON.stringify(_cpResult.headers || {})"),
+        ("GetStatus", "Get status", "Статус ответа", "Status", "_cpResult.status || 0"),
+        ("Error", "Last error", "Текст ошибки", "Error", '_cpResult.message || ""'),
+        ("WasError", "Was there an error", "Была ли ошибка", "Failed", "_cpResult.failed")]:
+        action(name, en, ru, name.lower(), "Read the active client's last result.",
+               "Возвращает последний результат выбранного клиента.", outputs=[(field, en, ru, expr)])
+    action("GetHeader", "Get header", "Получить заголовок", "getheader",
+           "Case-insensitive header lookup, counting from zero.", "Поиск без учёта регистра. Индексация с нуля.",
+           [("Name", "Header name", "Имя заголовка", "Content-Type", []),
+            ("HeaderId", "Header index (-1 for all)", "Номер значения (-1 для всех)", "-1", [])],
+           [("Header", "Header value", "Значение заголовка", '_cpResult.value || ""')])
+    action("SetError", "Set error", "Установить текст ошибки", "seterror",
+           "An empty string clears the error.", "Пустая строка сбрасывает ошибку.",
+           [("Text", "Message", "Сообщение", "", [])])
+    slot = ("Snapshot", "Snapshot name", "Имя снимка", "default", [])
+    action("SaveCookies", "Save cookies", "Сохранить cookies", "savecookies",
+           "Save a named in-memory snapshot in this client until the BAS thread ends.",
+           "Сохраняет снимок в памяти выбранного клиента до завершения потока.",
+           [slot], [("Saved", "Saved snapshot", "Имя сохранённого снимка", "_cpResult.snapshot")])
+    action("RestoreCookies", "Restore cookies", "Загрузить cookies", "restorecookies",
+           "Replace or merge the current client's cookies with a named snapshot.",
+           "Заменяет или дополняет cookies текущего клиента из сохранённого снимка.",
+           [slot, ("Mode", "Restore mode", "Режим загрузки", "replace", ["replace", "merge"])])
+    for name, op, en, ru in [
+        ("LoadCookiesFromBrowser", "frombrowser", "Read browser preference", "Загрузить cookie настройки из браузера"),
+        ("RestoreBrowserCookies", "tobrowser", "Write browser preference", "Передать cookie настройки в браузер")]:
+        action(name, en, ru, op,
+               "Exchange one curlpro_pref_ preference with the current page. Use its HTTPS origin without a trailing slash.",
+               "Передаёт одну настройку curlpro_pref_ текущей страницы. Укажите адрес HTTPS без пути и завершающего слеша.",
+               [("Origin", "Page origin", "Источник страницы", "https://example.com", []),
+                ("Name", "Preference cookie", "Имя cookie настройки", "curlpro_pref_theme", [])])
+    timeout = ("Timeout", "Timeout in seconds (1–3600)", "Тайм-аут в секундах (1–3600)", "30", [])
+    ws_result = [("WsOk", "Operation successful", "Успешное выполнение", "_cpResult.ok"),
+                 ("Error", "Error message", "Текст ошибки", '_cpResult.error || ""')]
+    action("WebsocketOpen", "Open WebSocket", "Открыть WebSocket", "wsopen",
+           "Open a ws:// or wss:// connection for the selected client.",
+           "Открывает соединение ws:// или wss:// для выбранного клиента.",
+           [("Url", "WebSocket URL", "Адрес WebSocket", "", []), timeout], ws_result)
+    action("WebsocketSend", "Send WebSocket frame", "WebSocket отправить фрейм", "wssend",
+           "Send UTF-8 text or a Base64-encoded binary message.", "Отправляет текст UTF-8 или двоичные данные из Base64.",
+           [("Body", "Frame data", "Данные фрейма", "", []),
+            ("Encoding", "Frame type", "Тип фрейма", "utf8", ["utf8", "base64"]), timeout], ws_result)
+    action("WebsocketRecv", "Receive WebSocket frame", "WebSocket получить фрейм", "wsrecv",
+           "Binary messages are returned as Base64. A timeout closes the connection.",
+           "Двоичные сообщения возвращаются в Base64. Тайм-аут закрывает соединение.",
+           [timeout], ws_result + [("Binary", "Binary frame", "Двоичный фрейм", "!!_cpResult.binary"),
+                                   ("Frame", "Frame data", "Данные фрейма", '_cpResult.body || ""')])
+    action("WebsocketClose", "Close WebSocket", "Закрыть WebSocket", "wsclose",
+           "Close the current WebSocket.", "Закрывает WebSocket текущего клиента.")
+    operations = ["sha256", "sha512", "hmac-sha256", "aes-gcm-encrypt", "aes-gcm-decrypt",
+                  "rsa-oaep-encrypt", "rsa-oaep-decrypt", "hkdf-sha256", "base64-encode", "base64-decode", "random-32"]
+    action("Crypt", "Cryptographic operations", "Криптографические операции", "crypt",
+           "UTF-8 input or Base64 ciphertext. Supply keys using local variables. See the README for formats.",
+           "Ввод в UTF-8 или шифротекст Base64. Передавайте ключи через переменные. Форматы описаны в README.",
+           [("Action", "Operation", "Операция", "sha256", operations),
+            ("Body", "Input data", "Входные данные", "", []),
+            ("Key", "Key (Base64 or PEM)", "Ключ (Base64 или PEM)", "", []),
+            ("Salt", "HKDF salt", "Соль HKDF", "", []),
+            ("Info", "HKDF context or AES additional data", "Контекст HKDF или дополнительные данные AES", "", [])],
+           [("Result", "Output", "Результат", "_cpResult.value")])
+    action("Examples", "Examples", "Примеры", "examples",
+           "Return a quick example and documentation link.", "Возвращает пример и ссылку на документацию.",
+           outputs=[("Example", "Usage example", "Пример использования", "_cpResult.text"),
+                    ("Docs", "Documentation URL", "Ссылка на документацию", "_cpResult.link")])
     return actions, localize

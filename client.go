@@ -37,8 +37,12 @@ var profiles = sync.OnceValues(func() ([]string, error) {
 })
 
 type command struct {
-	Name, Value                                                        string
 	Op, Profile, Proxy, Method, URL, Headers, Body, Protocol, Encoding string
+	ProxyType, ProxyLogin, ProxyPassword                               string
+	DefaultHeaders                                                     *bool
+	ConnectTimeout, MaxRedirects, Limit                                int
+	Name, Value, Text, Index, HeaderID, Snapshot, Mode                 string
+	Action, Key, Salt, Info, Page, Origin                              string
 	Timeout                                                            int
 	Redirects                                                          *bool
 }
@@ -48,17 +52,38 @@ type result map[string]any
 type thread struct {
 	mu      sync.Mutex
 	closed  bool
-	session *cp.Session
+	index   int
+	clients [16]*client
+}
+
+type client struct {
+	session   *cp.Session
+	config    command
+	last      result
+	message   string
+	socket    *cp.WebSocket
+	snapshots map[string][]cp.Cookie
 }
 
 func (t *thread) close() {
-	if t.session != nil {
-		t.session.Close()
-		t.session = nil
+	for _, v := range t.clients {
+		if v != nil {
+			v.close()
+		}
 	}
 }
 
-func (t *thread) configure(c command) error {
+func (v *client) close() {
+	v.disconnect()
+	if v.session != nil {
+		v.session.Close()
+	}
+	v.session = nil
+	v.last = nil
+	v.message = ""
+}
+
+func (v *client) configure(c command) error {
 	if c.Profile == "" {
 		c.Profile = defaultProfile
 	}
@@ -74,13 +99,30 @@ func (t *thread) configure(c command) error {
 	}
 	o.TrustEnv = false
 	o.Proxy = c.Proxy
-	o.MaxResponseSize = 16 << 20
+	if c.MaxRedirects < 0 || c.MaxRedirects > 100 || c.Limit < 0 || c.Limit > 64 || c.ConnectTimeout < 0 || c.ConnectTimeout > 3600 {
+		return errors.New("invalid session limit")
+	}
+	if c.DefaultHeaders != nil {
+		o.DefaultHeaders = *c.DefaultHeaders
+	}
+	if c.MaxRedirects != 0 {
+		o.MaxRedirects = c.MaxRedirects
+	}
+	if c.ConnectTimeout != 0 {
+		o.ConnectTimeout = time.Duration(c.ConnectTimeout) * time.Second
+	}
+	if c.Limit == 0 {
+		c.Limit = 16
+	}
+	o.MaxResponseSize = int64(c.Limit) << 20
 	next, err := cp.NewSession(c.Profile, o)
 	if err != nil {
 		return err
 	}
-	t.close()
-	t.session = next
+	v.close()
+	v.session = next
+	v.config = command{Profile: c.Profile, Timeout: c.Timeout, Redirects: c.Redirects, Proxy: c.Proxy,
+		DefaultHeaders: c.DefaultHeaders, MaxRedirects: c.MaxRedirects, ConnectTimeout: c.ConnectTimeout, Limit: c.Limit}
 	return nil
 }
 
@@ -96,38 +138,133 @@ func (t *thread) run(ctx context.Context, c command) (result, error) {
 		return result{"profiles": names}, nil
 	case "updates":
 		return checkUpdate(ctx)
-	case "reset":
-		t.close()
-		return result{}, nil
-	case "configure":
-		return result{}, t.configure(c)
-	case "request", "setheader", "clearheaders":
-		if t.session == nil {
-			if err := t.configure(command{}); err != nil {
-				return nil, err
+	case "examples":
+		return result{"link": "https://github.com/" + repo + "#примеры", "text": "GET https://example.com/ → [[CURLPRO_STATUS]], [[CURLPRO_CONTENT]]"}, nil
+	case "client":
+		if c.Index != "" {
+			n, err := strconv.Atoi(c.Index)
+			if err != nil || n < 0 || n >= len(t.clients) {
+				return nil, errors.New("client index must be 0..15")
 			}
+			t.index = n
 		}
-		switch c.Op {
-		case "setheader":
+		return result{"index": t.index}, nil
+	case "crypt":
+		s, e := transform(c)
+		return result{"value": s}, e
+	}
+	if t.clients[t.index] == nil {
+		t.clients[t.index] = &client{}
+	}
+	v := t.clients[t.index]
+	out, err := v.execute(ctx, c)
+	if err != nil {
+		v.message = err.Error()
+	}
+	return out, err
+}
+
+func (v *client) execute(ctx context.Context, c command) (result, error) {
+	switch c.Op {
+	case "reset":
+		v.close()
+		v.config = command{}
+		return result{}, nil
+	case "configure", "settings":
+		return result{}, v.configure(c)
+	case "proxy":
+		config := v.config
+		address, err := proxyAddress(c)
+		if err != nil {
+			return nil, err
+		}
+		config.Proxy = address
+		return result{}, v.configure(config)
+	case "seterror":
+		v.message = c.Text
+		return result{}, nil
+	case "error", "waserror":
+		return result{"message": v.message, "failed": v.message != ""}, nil
+	case "url", "content", "getheaders", "getstatus", "getheader":
+		return v.readResponse(c)
+	}
+	if v.session == nil {
+		if err := v.configure(v.config); err != nil {
+			return nil, err
+		}
+	}
+	switch c.Op {
+	case "setheader":
+		headers, err := parseHeaders(c.Headers)
+		if err != nil {
+			return nil, err
+		}
+		if c.Name != "" || len(headers) == 0 {
 			if !validHeader(c.Name, c.Value) {
 				return nil, errors.New("invalid HTTP header")
 			}
-			t.session.SetHeader(c.Name, c.Value)
-			return result{}, nil
-		case "clearheaders":
-			t.session.ResetHeaders()
-			return result{}, nil
+			v.session.SetHeader(c.Name, c.Value)
 		}
-		return t.request(ctx, c)
+		for k, value := range headers {
+			v.session.SetHeader(k, value)
+		}
+	case "clearheaders":
+		v.session.ResetHeaders()
+	case "request":
+		v.last = nil
+		v.message = ""
+		out, err := v.request(ctx, c)
+		if err == nil {
+			v.last = out
+		}
+		return out, err
+	case "savecookies", "restorecookies", "frombrowser", "tobrowser":
+		return v.cookies(c)
+	case "wsopen", "wssend", "wsrecv", "wsclose":
+		v.message = ""
+		return v.websocket(ctx, c)
+	default:
+		return nil, errors.New("unknown CurlPro action")
 	}
-	return nil, errors.New("unknown CurlPro action")
+	return result{}, nil
+}
+
+func (v *client) readResponse(c command) (result, error) {
+	switch c.Op {
+	case "getstatus":
+		return result{"status": v.last["status"]}, nil
+	case "url":
+		return result{"url": v.last["url"]}, nil
+	case "content":
+		return result{"body": v.last["body"]}, nil
+	case "getheaders":
+		return result{"headers": v.last["headers"]}, nil
+	}
+	index := 0
+	if c.HeaderID != "" {
+		n, err := strconv.Atoi(c.HeaderID)
+		if err != nil || n < -1 {
+			return nil, errors.New("invalid header index")
+		}
+		index = n
+	}
+	headers, _ := v.last["headers"].(map[string][]string)
+	for k, values := range headers {
+		if strings.EqualFold(k, c.Name) && index == -1 {
+			return result{"value": strings.Join(values, "\r\n")}, nil
+		}
+		if strings.EqualFold(k, c.Name) && index < len(values) {
+			return result{"value": values[index]}, nil
+		}
+	}
+	return result{"value": ""}, nil
 }
 
 func validHeader(k, v string) bool {
 	return httpguts.ValidHeaderFieldName(k) && httpguts.ValidHeaderFieldValue(v)
 }
 
-func (t *thread) request(ctx context.Context, c command) (result, error) {
+func (t *client) request(ctx context.Context, c command) (result, error) {
 	r := cp.Request{Method: strings.ToUpper(strings.TrimSpace(c.Method)), URL: c.URL, Ctx: ctx, Protocol: c.Protocol}
 	switch r.Method {
 	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
@@ -142,19 +279,11 @@ func (t *thread) request(ctx context.Context, c command) (result, error) {
 	default:
 		return nil, errors.New("expected auto, http1, h2 or h3")
 	}
-	if strings.TrimSpace(c.Headers) != "" {
-		var headers map[string]*string
-		if err := json.Unmarshal([]byte(c.Headers), &headers); err != nil || headers == nil {
-			return nil, errors.New("headers must be a JSON object with string values")
-		}
-		r.Headers = make(map[string]string, len(headers))
-		for k, v := range headers {
-			if v == nil || !validHeader(k, *v) {
-				return nil, errors.New("invalid HTTP header")
-			}
-			r.Headers[k] = *v
-		}
+	headers, err := parseHeaders(c.Headers)
+	if err != nil {
+		return nil, err
 	}
+	r.Headers = headers
 	switch c.Encoding {
 	case "", "utf8":
 		if c.Body != "" {
