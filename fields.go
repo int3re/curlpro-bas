@@ -1,12 +1,97 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
+	"unicode/utf8"
+
+	cp "github.com/curlpro/curlpro"
+	"golang.org/x/net/html/charset"
 )
+
+func applyRequestOptions(r *cp.Request, c command) error {
+	if c.ConnectTimeout < 0 || c.ConnectTimeout > 3600 || c.ResponseTimeout < 0 || c.ResponseTimeout > 3600 {
+		return errors.New("request timeouts must be 0 (inherit) or 1..3600 seconds")
+	}
+	if c.ConnectTimeout > 0 {
+		d := time.Duration(c.ConnectTimeout) * time.Second
+		r.ConnectTimeout = &d
+	}
+	if c.ResponseTimeout > 0 {
+		d := time.Duration(c.ResponseTimeout) * time.Second
+		r.ResponseTimeout = &d
+	}
+	if c.UseProxy != nil && !*c.UseProxy {
+		direct := ""
+		r.Proxy = &direct
+	}
+	r.Cookies = c.UseCookies
+	r.SessionHeaders = c.UseHeaders
+	r.FollowRedirects = c.Follow
+	if c.ContentType != "" {
+		if !validHeader("Content-Type", c.ContentType) {
+			return errors.New("invalid Content-Type")
+		}
+		if r.Headers == nil {
+			r.Headers = make(map[string]string)
+		}
+		// parseHeaders canonicalizes names. The user's explicit header wins
+		// over a default suggested by the POST form.
+		if _, exists := r.Headers["Content-Type"]; !exists {
+			r.Headers["Content-Type"] = c.ContentType
+		}
+	}
+	return nil
+}
+
+// Keep the bytes of a response in its existing Go string, even when the JSON
+// returned to BAS had to replace invalid UTF-8. Repeated reads are independent.
+func (v *client) decodedContent(label string) (string, error) {
+	body, _ := v.last["body"].(string)
+	label = strings.ToLower(strings.TrimSpace(label))
+	if label == "base64" {
+		if v.lastBase64 {
+			return body, nil
+		}
+		return base64.StdEncoding.EncodeToString([]byte(body)), nil
+	}
+	if v.lastBase64 {
+		raw, err := base64.StdEncoding.DecodeString(body)
+		if err != nil {
+			return "", err
+		}
+		body = string(raw)
+	}
+	if label == "auto" {
+		label = "utf-8"
+		headers, _ := v.last["headers"].(map[string][]string)
+		for name, values := range headers {
+			if strings.EqualFold(name, "Content-Type") && len(values) > 0 {
+				if _, params, err := mime.ParseMediaType(values[0]); err == nil && params["charset"] != "" {
+					label = strings.ToLower(params["charset"])
+				}
+				break
+			}
+		}
+	}
+	if label == "utf-8" || label == "utf8" {
+		if !utf8.ValidString(body) {
+			return "", errors.New("response is not UTF-8, choose its character set or Base64")
+		}
+		return strings.TrimPrefix(body, "\ufeff"), nil
+	}
+	encoding, _ := charset.Lookup(label)
+	if encoding == nil {
+		return "", errors.New("unknown response encoding")
+	}
+	return encoding.NewDecoder().String(body)
+}
 
 func proxyAddress(c command) (string, error) {
 	addr := strings.TrimSpace(c.Proxy)

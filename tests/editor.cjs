@@ -21,20 +21,50 @@ for (const action of manifest.actions) {
   const constructors = {
     "#input_constructor": "<% record(obj) %>",
     "#variable_constructor": "<% record(obj) %>",
+    "#checkbox": "<% record(obj) %>",
+    "#checkbox_inline": "<% record(obj) %>",
+    "#block_start": "<% enter(obj) %>",
+    "#block_end": "<% leave() %>",
     "#back": "",
     ["#" + code.name]: read(code.file),
   };
-  global.$ = selector => ({html: () => constructors[selector]});
+  let depth = 0;
+  const primary = [];
+  global.enter = section => { assert.ok(section.name); depth++; };
+  global.leave = () => { depth--; };
+  global.$ = selector => ({html: () => constructors[selector], is: what => {
+    assert.equal(what, ":checked");
+    return values[selector.slice(1)].checked;
+  }});
   global._ = _;
   global.tr = text => {
     assert.ok(manifest.localize[text].ru);
     return text;
   };
-  global.record = field => { values[field.id] = field; };
+  global.record = field => {
+    assert.ok(!values[field.id]);
+    values[field.id] = field;
+    if (depth === 0) primary.push(field.id);
+  };
   _.template(read(action.interface))({});
+  assert.equal(depth, 0);
+  if (values.GetContent) {
+    assert.equal(values.GetContent.checked, false);
+    assert.equal(values.GetStatus.checked, true);
+    assert.equal(values.GetHeaders.checked, false);
+    assert.equal(values.ConnectTimeout.value_number, 5);
+    assert.equal(values.ResponseTimeout.value_number, 60);
+    assert.equal(values.Headers.use_textarea, true);
+    assert.equal(values.Url.dont_use_col, true);
+    assert.equal(values.Method.dont_use_col, true);
+    values.GetContent.checked = true;
+    values.Fail.checked = false;
+  }
+  if (action.name === "CurlPro_Proxy") assert.deepEqual(primary, ["Proxy", "ProxyType", "ProxyLogin", "ProxyPassword"]);
+  if (action.name === "CurlPro_Content") assert.deepEqual(primary, ["ParseJson", "Content", "Charset"]);
   if (values.Profile) {
     assert.ok(values.Profile.variants.length >= 416);
-    assert.ok(values.Profile.variants.some(x => x.value === values.Profile.value_string));
+    assert.ok(values.Profile.variants.includes(values.Profile.value_string));
   }
 
   let script;
@@ -42,16 +72,27 @@ for (const action of manifest.actions) {
   if (values.Origin) inputs.Name = "curlpro_pref_theme";
   const editor = {
     _, $, tr, action, DisableIfAdd: false, loader: {GetAdditionalData: () => ""},
-    $el: {find: id => ({val: () => values[id.slice(1)].default_variable})},
+    $el: {find: id => ({val: () => {
+      const field = values[id.slice(1)];
+      if (field.visible_if_checked && !values[field.visible_if_checked].checked) return "";
+      return field.default_variable;
+    }})},
     Invalid: msg => assert.fail(msg),
     GetInputConstructorValue: id => {
-      const value = inputs[id] || values[id].value_string;
+      const value = inputs[id] || values[id].value_string || String(values[id].value_number ?? "");
       return {original: value, updated: JSON.stringify(value)};
     },
     Normalize: x => x, BrowserAutomationStudio_SaveControls: () => "",
     BrowserAutomationStudio_Append: (_, text) => { script = text; },
   };
-  vm.runInNewContext("(function(){\n" + read(action.select) + "\n}).call(this)", editor);
+  const select = "(function(){\n" + read(action.select) + "\n}).call(this)";
+  if (values.CheckMatch) {
+    values.CheckMatch.checked = true;
+    assert.throws(() => vm.runInNewContext(select, editor), /Enter the expected text/);
+    assert.equal(script, undefined);
+    values.CheckMatch.checked = false;
+  }
+  vm.runInNewContext(select, editor);
   assert.ok(script);
   assert.ok(!script.includes("<%"));
   const invoke = asyncCall => (lib, fn, json) => {
@@ -64,6 +105,15 @@ for (const action of manifest.actions) {
     }
     if (input.op === "request") {
       assert.equal(input.url, inputs.Url);
+      assert.equal(input.connecttimeout, 5);
+      assert.equal(input.responsetimeout, 60);
+      assert.equal(input.match, "");
+      assert.equal(input.rollback, true);
+      assert.equal(input.useproxy, true);
+      assert.equal(input.useheaders, true);
+      assert.equal(input.usecookies, true);
+      assert.equal(input.follow, true);
+      if (action.name === "CurlPro_Post") assert.equal(input.contenttype, "application/x-www-form-urlencoded");
       if (values.Body) assert.equal(input.body, inputs.Body);
     }
     if (input.op === "frombrowser") {
@@ -88,6 +138,7 @@ for (const action of manifest.actions) {
   if (values.Status && values.Url) {
     assert.equal(runtime.VAR_CURLPRO_STATUS, 201);
     assert.equal(runtime.VAR_CURLPRO_CONTENT, "Тест");
+    assert.equal(runtime.VAR_CURLPRO_HEADERSJSON, undefined);
     runtime._result = () => '{"ok":false,"error":"timeout"}';
     vm.runInNewContext(source, runtime);
     assert.equal(runtime.VAR_CURLPRO_STATUS, 0);

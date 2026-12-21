@@ -41,13 +41,22 @@ function action(suffix, args={}, check="true") {
   if (!action) throw Error(suffix);
   tested.add(action.name);
   const fields={}, params=[], values={};
+  if (["Get","Post","Request"].includes(suffix)) args={GetContent:true,GetHeaders:true,...args};
   global._=_;
   global.tr=x=>x;
   global.record=f=>{fields[f.id]=f};
-  global.$=id=>({html:()=>id==="#back"?"":"<% record(obj) %>"});
+  global.$=id=>({html:()=>["#back","#block_start","#block_end"].includes(id)?"":"<% record(obj) %>"});
   _.template(read(action.interface))({});
   for(const [key,f] of Object.entries(fields)){
-    if(f.default_variable) {
+    if(typeof f.checked==="boolean") {
+      const checked = String(args[key]??f.checked)==="true";
+      params.push({id:key,type:"check",data:checked});
+      values["in"+key]=checked;
+    } else if (f.default_selector === "int") {
+      const data = String(args[key] ?? f.value_number);
+      params.push({id:key,type:"constr",class:"int",data});
+      values["in"+key] = data;
+    } else if(f.default_variable) {
       params.push({id:key,type:"var",data:f.default_variable});
       values["out"+key]="VAR_"+f.default_variable;
     } else {
@@ -79,7 +88,7 @@ action("GetHeader",{Name:"x-answer",HeaderId:"1"},'@HEADER === "two"');
 action("GetHeader",{Name:"X-Answer",HeaderId:"-1"},'@HEADER.indexOf("one") >= 0 && @HEADER.indexOf("two") >= 0');
 action("ClearHeaders");
 action("Get",{Url:base+"/hello"},'@CONTENT === "default"');
-action("Post",{Url:base+"/echo",Body:"Привет BAS"},'@CONTENT === "Привет BAS"');
+action("Post",{Url:base+"/echo",Body:"Привет BAS",CheckMatch:true,Match:"BAS"},'@CONTENT === "Привет BAS"');
 action("Request",{Url:base+"/echo",Method:"PATCH",Body:"AQID/w==",Encoding:"base64"},'@CONTENT === "AQID/w=="');
 action("Get",{Method:"HEAD",Url:base+"/hello",GetContent:"false",GetStatus:"false",GetHeaders:"false"},'@CONTENT === "AQID/w==" && @STATUS === 200 && !@ERROR');
 action("GetStatus",{},"@STATUS === 201");

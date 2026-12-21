@@ -2,6 +2,8 @@
 
 import json
 
+from layout import CHECKS, INLINE, NUMBERS, PAIRS, REQUEST_OUTPUTS, arrange
+
 DEFAULT = "chrome-158-windows"
 
 
@@ -20,31 +22,65 @@ def generate(folder, profiles):
     def action(name, en, ru, op, help_en, help_ru, inputs=(), outputs=()):
         base = "CurlPro_" + name
         ui = ['<div class="container-fluid">']
+        fields = {}
         select, args, preview = [], [], []
         payload = ['op:' + js(op)]
 
         for key, english, russian, default, choices in inputs:
             opts = "id:" + js(key) + ",description:" + label(english, russian)
             opts += ',default_selector:"string",disable_int:true,value_string:' + js(default)
-            if choices:
-                opts += ",variants:" + js([dict(value=v, description=v) for v in choices])
-            ui.append("<%= _.template($('#input_constructor').html())({" + opts + "}) %>")
             var = "in" + key
+            if key in CHECKS:
+                options = "id:" + js(key) + ",title:" + label(english, russian) + ",checked:" + default
+                widget = "checkbox_inline" if key in INLINE else "checkbox"
+                fields[key] = "<%= _.template($('#" + widget + "').html())({" + options + "}) %>"
+                select.append('var ' + var + ' = $("#' + key + '").is(":checked");')
+                args.append(var + ":" + var)
+                if key in ("DefaultHeaders", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback"):
+                    payload.append(key.lower() + ":<%= " + var + " %>")
+                continue
+            if key in NUMBERS:
+                opts = ("id:" + js(key) + ",description:" + label(english, russian) +
+                        ',default_selector:"int",disable_string:true,value_number:' + default +
+                        ',min_number:' + ("1" if key == "Attempts" else "0") + ',max_number:' + str(NUMBERS[key]))
+            if op == "request" and key in PAIRS:
+                opts += ",dont_use_top:true,dont_use_col:true"
+            if key == "Match":
+                opts += ',visible_if_checked:"CheckMatch"'
+            if choices:
+                opts += ",variants:" + js(choices) + ",variants_are_text:true"
+            if key in ("Body", "Headers", "Key"):
+                height = 220 if op == "setheader" else (120 if key == "Body" else 100)
+                opts += ",use_textarea:true,textarea_height:" + str(height)
+                if key == "Headers":
+                    opts += ",disable_expression:true,disable_type_chooser:true,replace_linebreaks:true"
+                elif key == "Body":
+                    opts += ",preserve_line_endings:true"
+            fields[key] = "<%= _.template($('#input_constructor').html())({" + opts + "}) %>"
             select.append(f'var {var} = GetInputConstructorValue("{key}",loader);')
+            if key == "Match":
+                select.append('if(inCheckMatch && !inMatch.original.length){Invalid(' +
+                              label("Enter the expected text", "Укажите ожидаемый текст ответа") + ');return;}')
             if key in ("Url", "Method", "Timeout", "Redirects") or (key == "Name" and op != "setheader"):
                 select.append('if(!' + var + '.original.length){Invalid(' +
                               label("Required field", "Обязательное поле") + ' + " ' + key + '");return;}')
             args.append(var + ":" + var + '.updated || \'""\'')
             expr = "String(<%= " + var + " %>)"
-            if key in ("Timeout", "ConnectTimeout", "MaxRedirects", "Limit"):
+            if key in NUMBERS or key in ("Timeout", "MaxRedirects", "Limit"):
                 expr = "Number(" + expr + ")"
-            if key in ("Redirects", "DefaultHeaders"):
+            if key == "Redirects":
                 expr = '(' + expr + '.toLowerCase() === "true")'
-            if key not in ("GetContent", "GetStatus", "GetHeaders"):
-                payload.append(key.lower() + ":" + expr)
-            if key in ("Profile", "Method", "Url", "Name"):
-                preview.append("<prop name='" + key + "' />")
+            if key == "Protocol":
+                expr = '(<%= inHttp3 %> ? "h3" : (<%= inHttp1 %> ? "http1" : ' + expr + '))'
+            if key == "Match":
+                expr = '(<%= inCheckMatch %> ? ' + expr + ' : "")'
+            payload.append(key.lower() + ":" + expr)
+            if key in ("Profile", "Url", "Name", "Action", "Index", "Snapshot") or (key == "Method" and name == "Request"):
+                preview.append("<prop name='" + key + "' hide_if_value_equals='' />")
 
+        if op == "request":
+            select.append("if(inHttp3 && inHttp1){Invalid(" +
+                          label("Select only one HTTP version", "Выберите одну версию HTTP") + ");return;}")
         async_call = op in ("request", "updates", "wsopen", "wssend", "wsrecv", "wsclose", "crypt")
         if op == "frombrowser":
             payload.append("page:String(_result())")
@@ -82,19 +118,29 @@ def generate(folder, profiles):
             var = "out" + key
             opts = "id:" + js(key) + ",description:" + label(english, russian)
             opts += ',default_variable:"CURLPRO_' + key.upper() + '"'
-            ui.append("<%= _.template($('#variable_constructor').html())({" + opts + "}) %>")
-            select.append('var ' + var + ' = this.$el.find("#' + key + '").val().toUpperCase();')
+            if op == "request" and key in REQUEST_OUTPUTS:
+                opts += ",visible_if_checked:" + js(REQUEST_OUTPUTS[key])
+            fields[key] = "<%= _.template($('#variable_constructor').html())({" + opts + "}) %>"
+            value = 'this.$el.find("#' + key + '").val().toUpperCase()'
+            if op == "request" and key in REQUEST_OUTPUTS:
+                # Disabled outputs may contain an empty or unfinished variable name.
+                value = 'in' + REQUEST_OUTPUTS[key] + ' ? ' + value + ' : "CURLPRO_' + key.upper() + '"'
+            select.append('var ' + var + ' = ' + value + ';')
             select.append('if(!/^[A-Z0-9_А-ЯЁ]+$/.test(' + var + ')){Invalid(' +
                           label("Invalid variable name", "Неверное имя переменной") + ');return;}')
             args.append(var + ':"VAR_" + ' + var)
             assignment = "<%= " + var + " %> = " + expr + ";"
-            if op == "request" and key in ("Content", "Status", "HeadersJson"):
-                control = "inGet" + key.replace("Json", "")
+            if op == "request" and key in REQUEST_OUTPUTS:
+                control = "in" + REQUEST_OUTPUTS[key]
                 assignment = 'if (String(<%= ' + control + ' %>).toLowerCase() !== "false") { ' + assignment + " }"
             code.append(assignment)
-        if outputs:
+        if op == "request":
+            code.append('if (<%= inFail %> && !_cpResult.ok) { fail(_cpResult.error); }')
+            preview.append("<prop name='Status' is_variable='true' show_if='GetStatus:checked' />")
+        elif outputs and op not in ("wsopen", "wssend", "client"):
             preview.append("<prop name='" + outputs[0][0] + "' is_variable='true' />")
 
+        ui.extend(arrange(name, op, fields, label))
         label(help_en, help_ru)
         ui.extend(['</div>', '<div class="tooltipinternal">',
                    '<div class="tr tooltip-paragraph-first-fold">' + help_en + '</div>', '</div>',
@@ -108,9 +154,9 @@ def generate(folder, profiles):
         actions.append(dict(name=base, description=dict(en=en, ru=ru), is_element=False,
                             interface=f"internal/{base}_interface.js", select=f"internal/{base}_select.js",
                             code=[dict(name=base + "_code", file=f"internal/{base}_code.js")],
-                            template=" → ".join(preview) or en))
+                            template=" → ".join(preview)))
 
-    for action_id, en, ru in (("Configure", "Configure session", "Настроить сессию"),
+    for action_id, en, ru in (("Configure", "Select profile", "Выбрать профиль"),
                               ("Settings", "Settings", "Настройки")):
         action(action_id, en, ru, action_id.lower(),
            "Starts a fresh session in this thread. An empty proxy uses a direct connection.",
@@ -130,16 +176,33 @@ def generate(folder, profiles):
         methods = {"GET": ["GET", "HEAD", "OPTIONS", "DELETE"], "POST": ["POST", "PUT", "PATCH", "DELETE"]}
         fields = [("Method", "HTTP method", "Метод HTTP", method or "GET",
                    methods.get(method, ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]))]
-        fields.append(("Url", "Request URL", "Адрес запроса", "", []))
+        fields.append(("Url", "URL", "URL", "", []))
         if method != "GET":
-            fields.append(("Body", "Request body", "Тело запроса", "", []))
-        fields.extend([("Headers", "Request headers (JSON or lines)", "Заголовки запроса (JSON или строки)", "{}", []),
+            fields.extend([("Body", "Request body", "Данные запроса", "", []),
+                           ("ContentType", "Content-Type", "Content-Type", "application/x-www-form-urlencoded" if method else "",
+                            ["application/x-www-form-urlencoded", "application/json", "text/plain", "application/octet-stream"])])
+        fields.extend([("Http3", "Use HTTP/3", "Использовать HTTP/3", "false", []),
+                       ("Http1", "Use HTTP/1.1", "Использовать HTTP/1.1", "false", []),
+                       ("UseProxy", "Use proxy", "Использовать прокси", "true", []),
+                       ("Follow", "Follow redirects", "Следовать перенаправлениям", "true", []),
+                       ("UseCookies", "Use session cookies", "Использовать cookies из памяти", "true", []),
+                       ("UseHeaders", "Use session headers", "Использовать заголовки из памяти", "true", []),
+                       ("Headers", "Headers (one per line)", "Заголовки, по одному в строке", "", []),
+                       ("ConnectTimeout", "Connection timeout (seconds)", "Ожидание соединения (сек.)", "5", []),
+                       ("ResponseTimeout", "Response timeout (seconds)", "Ожидание ответа (сек.)", "60", []),
+                       ("FilePath", "Save to a new file", "Путь к новому файлу", "", []),
+                       ("CheckMatch", "Check response", "Проверка ответа на совпадение", "false", []),
+                       ("Match", "Expected text", "Ожидаемый текст", "", []),
+                       ("Fail", "Call fail() on error", "Вызывать fail() при ошибке", "true", []),
+                       ("Rollback", "Restore cookies on failure", "Восстанавливать cookies при ошибке", "true", []),
+                       ("Attempts", "Maximum attempts", "Максимум попыток", "1", []),
+                       ("RetryDelay", "Retry delay (ms)", "Задержка перед повтором (мс)", "0", []),
                        ("Protocol", "HTTP protocol", "Протокол HTTP", "auto", ["auto", "http1", "h2", "h3"]),
                        ("Encoding", "Body format (request and response)", "Формат тела запроса и ответа",
                         "utf8", ["utf8", "base64"]),
-                       ("GetContent", "Save body", "Сохранять тело ответа", "true", ["true", "false"]),
-                       ("GetStatus", "Save status", "Сохранять код ответа", "true", ["true", "false"]),
-                       ("GetHeaders", "Save headers", "Сохранять заголовки", "true", ["true", "false"])])
+                       ("GetContent", "Save body", "Тело ответа", "false", ["true", "false"]),
+                       ("GetStatus", "Save status", "Статус ответа", "true", ["true", "false"]),
+                       ("GetHeaders", "Save headers", "Заголовки ответа", "false", ["true", "false"])])
         action(name, en, ru, "request",
                "Returns status 0 and a message on transport errors. HTTP errors keep their status and body.",
                "При ошибке соединения возвращает статус 0 и сообщение. Для HTTP-ошибок сохраняет код и тело ответа.",
@@ -189,13 +252,17 @@ def generate(folder, profiles):
            [("Client", "Active client", "Текущий клиент", "_cpResult.index")])
     for name, en, ru, field, expr in [
         ("Url", "Current URL", "Текущий URL", "FinalUrl", '_cpResult.url || ""'),
-        ("Content", "Response content", "Содержание ответа", "Content", '_cpResult.body || ""'),
         ("GetHeaders", "Get headers", "Все заголовки ответа", "HeadersJson", "JSON.stringify(_cpResult.headers || {})"),
         ("GetStatus", "Get status", "Статус ответа", "Status", "_cpResult.status || 0"),
         ("Error", "Last error", "Текст ошибки", "Error", '_cpResult.message || ""'),
         ("WasError", "Was there an error", "Была ли ошибка", "Failed", "_cpResult.failed")]:
         action(name, en, ru, name.lower(), "Read the active client's last result.",
                "Возвращает последний результат выбранного клиента.", outputs=[(field, en, ru, expr)])
+    action("Content", "Response content", "Содержание ответа", "content",
+           "Read the last response as text or JSON.", "Возвращает тело последнего ответа в выбранной кодировке или как JSON.",
+           [("ParseJson", "Parse JSON", "Парсить как JSON", "false", []),
+            ("Charset", "Encoding", "Кодировка", "auto", ["auto", "utf-8", "windows-1251", "base64"])],
+           [("Content", "Response content", "Содержание ответа", '(<%= inParseJson %> ? JSON.parse(_cpResult.body) : (_cpResult.body || ""))')])
     action("GetHeader", "Get header", "Получить заголовок", "getheader",
            "Case-insensitive header lookup, counting from zero.", "Поиск без учёта регистра. Индексация с нуля.",
            [("Name", "Header name", "Имя заголовка", "Content-Type", []),
@@ -254,4 +321,9 @@ def generate(folder, profiles):
            "Return a quick example and documentation link.", "Возвращает пример и ссылку на документацию.",
            outputs=[("Example", "Usage example", "Пример использования", "_cpResult.text"),
                     ("Docs", "Documentation URL", "Ссылка на документацию", "_cpResult.link")])
+    order = ("Proxy Reset Get Post Url Content GetHeaders GetStatus GetHeader SetHeader "
+             "ClearHeaders SaveCookies RestoreCookies LoadCookiesFromBrowser RestoreBrowserCookies "
+             "SetError Error WasError WebsocketSend WebsocketRecv ClientId Crypt Settings CheckUpdates Examples "
+             "Request Configure Profiles Version WebsocketOpen WebsocketClose").split()
+    actions.sort(key=lambda item: order.index(item["name"].removeprefix("CurlPro_")))
     return actions, localize

@@ -40,6 +40,12 @@ type command struct {
 	Op, Profile, Proxy, Method, URL, Headers, Body, Protocol, Encoding string
 	ProxyType, ProxyLogin, ProxyPassword                               string
 	DefaultHeaders                                                     *bool
+	UseProxy, UseHeaders, UseCookies, Follow                           *bool
+	ContentType, Charset                                               string
+	FilePath, Match                                                    string
+	Attempts, RetryDelay                                               int
+	Rollback                                                           bool
+	ResponseTimeout                                                    int
 	ConnectTimeout, MaxRedirects, Limit                                int
 	Name, Value, Text, Index, HeaderID, Snapshot, Mode                 string
 	Action, Key, Salt, Info, Page, Origin                              string
@@ -57,12 +63,13 @@ type thread struct {
 }
 
 type client struct {
-	session   *cp.Session
-	config    command
-	last      result
-	message   string
-	socket    *cp.WebSocket
-	snapshots map[string][]cp.Cookie
+	session    *cp.Session
+	config     command
+	last       result
+	lastBase64 bool
+	message    string
+	socket     *cp.WebSocket
+	snapshots  map[string][]cp.Cookie
 }
 
 func (t *thread) close() {
@@ -216,6 +223,7 @@ func (v *client) execute(ctx context.Context, c command) (result, error) {
 		out, err := v.request(ctx, c)
 		if err == nil {
 			v.last = out
+			v.lastBase64 = c.Encoding == "base64"
 		}
 		return out, err
 	case "savecookies", "restorecookies", "frombrowser", "tobrowser":
@@ -236,7 +244,11 @@ func (v *client) readResponse(c command) (result, error) {
 	case "url":
 		return result{"url": v.last["url"]}, nil
 	case "content":
-		return result{"body": v.last["body"]}, nil
+		if c.Charset == "" || v.last == nil {
+			return result{"body": v.last["body"]}, nil
+		}
+		body, err := v.decodedContent(c.Charset)
+		return result{"body": body}, err
 	case "getheaders":
 		return result{"headers": v.last["headers"]}, nil
 	}
@@ -284,6 +296,9 @@ func (t *client) request(ctx context.Context, c command) (result, error) {
 		return nil, err
 	}
 	r.Headers = headers
+	if err := applyRequestOptions(&r, c); err != nil {
+		return nil, err
+	}
 	switch c.Encoding {
 	case "", "utf8":
 		if c.Body != "" {
@@ -300,7 +315,7 @@ func (t *client) request(ctx context.Context, c command) (result, error) {
 	default:
 		return nil, errors.New("expected utf8 or base64")
 	}
-	resp, err := t.session.Do(&r)
+	resp, err := t.doRequest(r, c)
 	if err != nil {
 		return nil, err
 	}
