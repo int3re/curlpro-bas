@@ -68,21 +68,28 @@ func applyRequestOptions(r *cp.Request, c command) error {
 
 // Keep the bytes of a response in its existing Go string, even when the JSON
 // returned to BAS had to replace invalid UTF-8. Repeated reads are independent.
-func (v *client) decodedContent(label string) (string, error) {
-	body, _ := v.last["body"].(string)
-	headers, _ := v.last["headers"].(map[string][]string)
-	if v.lastRaw != nil {
-		body = string(v.lastRaw)
-	} else if v.lastBase64 {
-		if strings.EqualFold(strings.TrimSpace(label), "base64") {
-			return body, nil
-		}
-		raw, err := base64.StdEncoding.DecodeString(body)
-		if err != nil {
-			return "", err
-		}
-		body = string(raw)
+func originalBody(out result, raw []byte, encoded bool) (string, error) {
+	if raw != nil {
+		return string(raw), nil
 	}
+	body, _ := out["body"].(string)
+	if encoded {
+		raw, err := base64.StdEncoding.DecodeString(body)
+		return string(raw), err
+	}
+	return body, nil
+}
+
+func (v *client) decodedContent(label string) (string, error) {
+	if v.lastBase64 && strings.EqualFold(strings.TrimSpace(label), "base64") {
+		body, _ := v.last["body"].(string)
+		return body, nil
+	}
+	body, err := originalBody(v.last, v.lastRaw, v.lastBase64)
+	if err != nil {
+		return "", err
+	}
+	headers, _ := v.last["headers"].(map[string][]string)
 	return decodeContent(body, headers, label)
 }
 

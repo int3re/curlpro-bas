@@ -15,6 +15,37 @@ import (
 	cp "github.com/curlpro/curlpro"
 )
 
+func TestHeaderPairMustMatchTheNamedHeader(t *testing.T) {
+	h := map[string][]string{"X-Note": {"X-Expected: yes"}, "X-Expected": {"no"}}
+	if checkHeaders(h, "X-Expected: yes", false) || !checkHeaders(h, "X-Expected: yes", true) {
+		t.Fatal("a header value was mistaken for a different header")
+	}
+	if !checkHeaders(h, "x-EXPECTED: no", false) || !checkHeaders(h, "yes", false) {
+		t.Fatal("case-insensitive name or plain fragment did not match")
+	}
+}
+
+func TestContentReadJSONValidation(t *testing.T) {
+	var th thread
+	defer th.close()
+	read := command{Op: "content", Charset: "auto", requestFields: requestFields{ContentAsJson: true}}
+	th.clients[0] = &client{last: result{"body": "not-json"}}
+	if _, err := th.run(context.Background(), read); err == nil {
+		t.Fatal("invalid JSON returned as a successful response")
+	}
+	if got := asyncCall(t, &th, command{Op: "content"})["body"]; got != "not-json" {
+		t.Fatal("failed conversion lost the stored response")
+	}
+	th.clients[0].last = result{"body": "false"}
+	if got := asyncCall(t, &th, read)["body"]; got != "false" {
+		t.Fatal("JSON false must survive parsing")
+	}
+	read.Charset = "base64"
+	if _, err := th.run(context.Background(), read); err == nil {
+		t.Fatal("Base64 is not a JSON encoding")
+	}
+}
+
 func TestRequestStatusAndTextChecks(t *testing.T) {
 	for _, bad := range []string{"099", "600", "200-199", "200-", "2xx", "400-450-499", ",;", "200,+204"} {
 		if _, err := parseStatusList(bad); err == nil {

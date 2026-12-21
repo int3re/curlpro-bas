@@ -8,6 +8,8 @@ from form_hints import MORE, field_help
 from layout import CHECKS, INLINE, NUMBERS, PAIRS, REQUEST_OUTPUTS, VISIBLE, arrange, preferences
 
 DEFAULT = "chrome-158-windows"
+WAIT_INPUTS = {"WaitId", "Encoding", "Charset", "ContentLengthLimit"}
+WAIT_HANDLERS = {"Code", "AfterRequestFunctionName", "RequestFunctionName"}
 # Only affects newly added blocks. Existing BAS projects restore values by the original field IDs.
 SAVED = {
     "Status": "SAVED_STATUS", "Content": "SAVED_CONTENT", "HeadersJson": "SAVED_HEADERS",
@@ -46,6 +48,8 @@ def generate(folder, profiles):
         fields = {}
         select, args, preview = [], [], []
         payload = ['op:' + js(op)]
+        if op == "request":
+            select.append('var inWaitAsync = $("#WaitAsync").is(":checked");')
 
         for key, english, russian, default, choices in inputs:
             opts = "id:" + js(key) + ",description:" + label(english, russian)
@@ -56,8 +60,11 @@ def generate(folder, profiles):
                 options += field_help(op, key, label(english, russian), label)
                 widget = "checkbox_inline" if key in INLINE else "checkbox"
                 fields[key] = "<%= _.template($('#" + widget + "').html())({" + options + "}) %>"
-                select.append('var ' + var + ' = $("#' + key + '").is(":checked");')
+                if key != "WaitAsync":
+                    select.append('var ' + var + ' = $("#' + key + '").is(":checked");')
                 args.append(var + ":" + var)
+                if op == "content" and key == "ParseJson":
+                    payload.append("contentasjson:<%= inParseJson %>")
                 if key in ("DefaultHeaders", "UseChromeHints", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
                            "ContentNotEmpty", "ContentAsJson", "GetAllRedirectHeaders", "DelayPow", "LogRetryErrors",
                            "NotContainsCode", "NotContainsBodyText", "NotContainsHeadersText", "AsyncMode", "WaitAsync",
@@ -97,9 +104,15 @@ def generate(folder, profiles):
                 elif key in ("Body", "Code", "FormFields", "FormBuilder", "CustomPreset"):
                     opts += ",preserve_line_endings:true"
             fields[key] = "<%= _.template($('#input_constructor').html())({" + opts + "}) %>"
-            select.append(f'var {var} = GetInputConstructorValue("{key}",loader);')
+            # A wait action has no outgoing request. Do not resolve stale BAS
+            # resources or expressions left in the original request controls.
+            read = f'GetInputConstructorValue("{key}",loader)'
+            if op == "request" and key not in WAIT_INPUTS and key not in WAIT_HANDLERS:
+                read = 'inWaitAsync ? {original:""} : ' + read
+            select.append(f'var {var} = {read};')
             if key in ("Method", "Timeout", "Redirects") or (key == "Name" and op != "setheader") or (key == "Url" and op != "request"):
-                select.append('if(!' + var + '.original.length){Invalid(' +
+                required = "!inWaitAsync && " if op == "request" else ""
+                select.append('if(' + required + '!' + var + '.original.length){Invalid(' +
                               label("Required field", "Обязательное поле") + ' + " ' + key + '");return;}')
             if key in handlers.CALLBACKS or key == "Code":
                 if key in handlers.CALLBACKS:
@@ -138,23 +151,29 @@ def generate(folder, profiles):
                 preview.append("<prop name='" + key + "' hide_if_value_equals='' />")
 
         if op == "request":
+            select.append('var _cpCheckResponse = !inWaitAsync && inCheckMatch;')
             for when, en_error, ru_error in [
                 ('!inWaitAsync && !inUrl.original.length', "URL is required", "Укажите URL"),
                 ('inWaitAsync && inAsyncMode', "Select start or wait", "Выберите запуск или ожидание"),
-                ('inCheckMatch && !inCheckResponseBody && !inCheckResponseCode && !inCheckResponseHeaders',
+                ('_cpCheckResponse && !inCheckResponseBody && !inCheckResponseCode && !inCheckResponseHeaders',
                  "Choose a response check", "Выберите проверку ответа"),
-                ('inCheckMatch && inCheckResponseBody && !inMatch.original.trim()', "Enter the expected text", "Укажите ожидаемый текст ответа"),
-                ('inCheckMatch && inCheckResponseCode && !inInputValidCodes.original.trim()', "Enter status codes", "Укажите коды ответа"),
-                ('inCheckMatch && inCheckResponseHeaders && !inInputValidHeaders.original.trim()', "Enter expected headers", "Укажите заголовки"),
+                ('_cpCheckResponse && inCheckResponseBody && !inMatch.original.trim()', "Enter the expected text", "Укажите ожидаемый текст ответа"),
+                ('_cpCheckResponse && inCheckResponseCode && !inInputValidCodes.original.trim()', "Enter status codes", "Укажите коды ответа"),
+                ('_cpCheckResponse && inCheckResponseHeaders && !inInputValidHeaders.original.trim()', "Enter expected headers", "Укажите заголовки"),
                 ('inExecuteCallback && !inCode.original.trim()', "Enter callback code", "Введите код обработчика"),
             ]:
                 select.append('if(' + when + '){Invalid(' + label(en_error, ru_error) + ');return;}')
-            select.append("if(inHttp3 && inHttp1){Invalid(" +
+            select.append("if(!inWaitAsync && inHttp3 && inHttp1){Invalid(" +
                           label("Select only one HTTP version", "Выберите одну версию HTTP") + ");return;}")
         async_call = op in ("request", "updates", "wsopen", "wssend", "wsrecv", "wsclose", "crypt")
         if op == "frombrowser":
             payload.append("page:String(_result())")
         data = "JSON.stringify({" + ",".join(payload) + "})"
+        if op == "request":
+            wait_keys = {"op", "waitasync", "contentasjson", "contentnotempty"}
+            wait_keys.update(k.lower() for k in WAIT_INPUTS)
+            wait_data = [item for item in payload if item.partition(":")[0] in wait_keys]
+            data = '(<%= inWaitAsync %> ? JSON.stringify({' + ",".join(wait_data) + '}) : ' + data + ')'
         if async_call:
             code = ['native_async("curlprobas","call",' + data + ')!',
                     'var _cpResult = JSON.parse(_result());']

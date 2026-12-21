@@ -107,6 +107,8 @@ def arrange(name, op, fields, label):
         }
         [data-cp-editor] .toolbox-section-heading:hover {background:#e9edf0!important}
         [data-cp-editor] .toolbox-section-heading small {font-size:11px;color:#36799a}
+        [data-cp-editor].cp-waiting [data-cp-send-only] {display:none!important}
+        [data-cp-editor]:not(.cp-waiting) [data-cp-wait-only] {display:none!important}
         [data-cp-editor] [data-preserve-id="Status"] > .col-xs-12 {padding-left:25px}
         [data-cp-editor] [data-preserve-id="Profile"] > .col-xs-12 {padding-left:25px}
         [data-cp-editor] [data-preserve-id="SelectedProfile"] > .col-xs-12 {margin-top:10px}
@@ -130,6 +132,9 @@ def arrange(name, op, fields, label):
             # BAS checkbox_inline ignores visible_if_checked, unlike checkbox.
             if key in INLINE and VISIBLE.get(key) in fields:
                 field = f'<span data-visible-if-checked="{VISIBLE[key]}">{field}</span>'
+            if op == "request" and key in ("UseCookies", "UseHeaders", "Rollback", "BeforeRequestFunctionName",
+                                          "Protocol", "GetAllRedirectHeaders"):
+                field = f'<span data-cp-send-only>{field}</span>'
             rows.append(field)
 
     def begin(section, en, ru, opened=False):
@@ -145,7 +150,7 @@ def arrange(name, op, fields, label):
             title = label("Ctrl + V - Paste cURL, fetch or raw HTTP", "Ctrl + V - Вставить команду cURL, fetch или raw-сессию Fiddler")
             hint = label("Paste into an empty URL. Imports method, host, path and a supported media type. No credentials, query or body.",
                          "Вставьте в пустое поле Url. Переносятся метод, сервер, путь и поддерживаемый Content-Type. Пароли, параметры адреса и тело не переносятся.")
-            renderer += (""".replace('</label>', '<small class="pull-right" title="' + _.escape("""
+            renderer += (""".replace('</label>', '<small data-cp-send-only class="pull-right" title="' + _.escape("""
                          + hint + """) + '">' + _.escape(""" + title
                          + """) + ' <i class="fa fa-question-circle"></i></small></label>')""")
         rows.append("<%= " + renderer + " %>")
@@ -207,8 +212,14 @@ def arrange(name, op, fields, label):
 
     if op == "request":
         begin("Request", "Request", "Запрос", True)
+        wait_hint = label("Collect a background result. The request will not be sent again.",
+                          "Получить результат фонового запроса. Повторной отправки не будет.")
+        rows.append(f'<div data-cp-wait-only class="text-muted" style="margin:5px 15px"><%= {wait_hint} %></div>')
+        rows.append('<div data-cp-send-only>')
         flags("Http3 Http1 UseProxy Follow")
+        rows.append('</div>')
         flags("UseCookies UseHeaders UseGlobalCallbacks")
+        rows.append('<div data-cp-send-only class="clearfix">')
         pair("Method", "Url", 4)
         paste_error = label("Check the URL, method and command format. Use a literal URL and JSON options for fetch.",
                             "Проверьте URL, метод и формат команды. Для fetch укажите URL строкой и параметры в JSON.")
@@ -217,24 +228,29 @@ def arrange(name, op, fields, label):
         body()
         pair("ConnectTimeout", "ResponseTimeout")
         place("FilePath")
+        rows.append('</div>')
         end()
         begin("Save", "Response", "Ответ", True)
         place("GetStatus Status GetContent")
         rows.append('<div data-visible-if-checked="GetContent">')
         flags("ContentNotEmpty ContentAsJson")
         rows.append('</div>')
-        place("Content Charset ContentLengthLimit GetHeaders GetAllRedirectHeaders HeadersJson CheckMatch")
+        place("Content Charset ContentLengthLimit GetHeaders GetAllRedirectHeaders HeadersJson")
+        rows.append('<div data-cp-send-only class="clearfix">')
+        place("CheckMatch")
         rows.append('<span data-visible-if-checked="CheckMatch">')
         rule("CheckResponseCode", "NotContainsCode", "InputValidCodes")
         rule("CheckResponseBody", "NotContainsBodyText", "Match")
         rule("CheckResponseHeaders", "NotContainsHeadersText", "InputValidHeaders")
-        rows.append('</span>')
+        rows.append('</span></div>')
         end()
         begin("Errors", "Error", "Ошибка", True)
         flags("Fail Rollback")
+        rows.append('<div data-cp-send-only class="clearfix">')
         pair("Attempts", "ActionName", 5)
         flags("LogRetryErrors EnableDelay")
         place("DelayPow RetryDelay")
+        rows.append('</div>')
         end()
         begin("Handlers", "Request handlers", "Обработчики запроса")
         place("BeforeRequestFunctionName AfterRequestFunctionName RequestFunctionName FunctionName")

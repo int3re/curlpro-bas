@@ -64,16 +64,22 @@ func checkText(input string, exclude bool, contains func(string) bool) bool {
 func checkHeaders(headers map[string][]string, input string, exclude bool) bool {
 	return checkText(input, exclude, func(term string) bool {
 		key, value, pair := strings.Cut(term, ":")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		pair = pair && validHeader(key, "") && !strings.HasPrefix(value, "//")
 		for name, values := range headers {
-			if pair && strings.EqualFold(name, strings.TrimSpace(key)) {
-				if strings.TrimSpace(value) == "" {
+			if pair {
+				if !strings.EqualFold(name, key) {
+					continue
+				}
+				if value == "" {
 					return true
 				}
 				for _, v := range values {
-					if strings.Contains(v, strings.TrimSpace(value)) {
+					if strings.Contains(v, value) {
 						return true
 					}
 				}
+				continue
 			}
 			if strings.Contains(strings.ToLower(name), strings.ToLower(term)) {
 				return true
@@ -86,6 +92,16 @@ func checkHeaders(headers map[string][]string, input string, exclude bool) bool 
 		}
 		return false
 	})
+}
+
+func validateJSONBody(body string, encoded bool) error {
+	if encoded {
+		return errors.New("choose a text response encoding to parse JSON")
+	}
+	if !utf8.ValidString(body) || !json.Valid([]byte(body)) {
+		return errors.New("response body is not valid JSON")
+	}
+	return nil
 }
 
 func responseResult(resp *cp.Response, c command, codes []statusRange) (result, error) {
@@ -122,8 +138,10 @@ func responseResult(resp *cp.Response, c command, codes []statusRange) (result, 
 	if !checkText(c.InputValidBody, c.NotContainsBodyText, func(term string) bool { return strings.Contains(body, term) }) {
 		return nil, errors.New("response body failed validation")
 	}
-	if c.ContentAsJson && (!utf8.ValidString(body) || !json.Valid([]byte(body))) {
-		return nil, errors.New("response body is not valid JSON")
+	if c.ContentAsJson {
+		if err := validateJSONBody(body, asBase64); err != nil {
+			return nil, err
+		}
 	}
 	if asBase64 {
 		body = base64.StdEncoding.EncodeToString(resp.Body)

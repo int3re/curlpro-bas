@@ -254,6 +254,30 @@ action("WebsocketClose", {}, "true", "CloseFrame");
 action("WebsocketSend", {Body:"closed"}, '!@WSOK && !!@ERROR', "FrameError");
 action("Get", {Url:base+"/hello",CheckMatch:true,CheckResponseBody:true,Match:"check14",
   NotContainsBodyText:true,Fail:false}, '@STATUS === 0 && !!@ERROR', "RejectMatch");
+// Launch with the editor's status-only defaults. Body settings can first be
+// selected when collecting the job, including for errors handled without fail().
+const background = {AsyncMode:true, GetContent:false, GetHeaders:false};
+const collect = {WaitAsync:true, Fail:false};
+const started = '@RESULTTHREADID > 0 && @THREADLIST.length === 1 && !@ERROR';
+const rejected = '@STATUS === 0 && !!@ERROR && @THREADLIST.length === 0 && @CONTENT === ""';
+action("Get",{...background,Url:base+"/charset"},started,"StartCharset");
+action("Get",{...collect,Charset:"auto"},'@CONTENT === "Кодировка" && @STATUS === 200 && !@ERROR',"WaitCharset");
+action("Content",{Charset:"base64"},'@CONTENT === "yu7k6PDu4urg"',"ReadOriginalBytes");
+action("Get",{...background,Url:base+"/hello"},started,"StartPlainText");
+action("Get",{...collect,ContentAsJson:true},rejected,"RejectInvalidJsonOnWait");
+action("WasError",{},"@FAILED","ReadWaitFailure");
+action("Get",{...background,Url:base+"/empty"},started,"StartEmpty");
+action("Get",{...collect,ContentNotEmpty:true},rejected,"RejectEmptyOnWait");
+action("Get",{...background,Url:base+"/json"},started,"StartByteLimit");
+action("Get",{...collect,ContentLengthLimit:1},rejected,"RejectTooLargeOnWait");
+action("Get",{...background,Url:base+"/json"},started,"StartJson");
+action("Post",{...collect,ContentAsJson:true},'@CONTENT.message === "Привет" && !@ERROR',"WaitJson");
+action("Content",{ParseJson:true},"@CONTENT.items.length === 3","ReadJsonAgain");
+action("Get",{...collect,WaitId:"900000"},'@STATUS === 0 && !!@ERROR',"UnknownJob");
+action("Content",{ParseJson:true},'@CONTENT.message === "Привет"',"PreserveLastBody");
+action("GetStatus",{},"@STATUS === 200","PreserveLastStatus");
+// Record mode retains the client between runs. Clear the intentional unknown
+// job error only after checking that it did not erase the previous response.
 action("Reset", {}, "true", "FinalReset");
 result("finish","true");
 lines.push("})!");
@@ -269,7 +293,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 227) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 259) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -291,6 +315,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 114 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 130 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

@@ -85,6 +85,9 @@ func TestRequestIsolationAndContent(t *testing.T) {
 	if got := call(command{Op: "request", Method: "POST", URL: "/inspect", ContentType: "application/json", Headers: "content-type: text/plain", Body: "hello"})["body"]; got != "stored|theme=blue|text/plain" {
 		t.Fatal(got)
 	}
+	if got := call(command{Op: "request", Method: "POST", URL: "/inspect", ContentType: "text/plain", Headers: "Content-Type:", Body: "hello"})["body"]; got != "stored|theme=blue|" {
+		t.Fatal("an explicitly suppressed Content-Type must not be reintroduced", got)
+	}
 	if got := call(command{Op: "request", Method: "GET", URL: "/redirect"})["body"]; got != "stored|theme=blue|" {
 		t.Fatal(got)
 	}

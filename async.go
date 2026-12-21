@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,7 @@ type requestJob struct {
 	err            error
 	raw            []byte
 	encoded, parse bool
+	charset        string
 }
 
 func (v *client) jobIDs() []int {
@@ -77,11 +79,59 @@ func (v *client) startRequest(parent context.Context, c command) (result, error)
 		job.raw = worker.lastRaw
 		job.encoded = c.responseAsBase64()
 		job.parse = c.ContentAsJson
+		job.charset = c.Charset
 	}()
 	return result{"pending": true, "job": id, "jobs": v.jobIDs()}, nil
 }
 
-func (v *client) waitRequest(ctx context.Context, s string) (result, error) {
+// A wait block may be the first place the user asks for a decoded body.
+// The default "auto" preserves an explicit encoding from the start block.
+func (job *requestJob) collectBody(c command) error {
+	body, _ := job.out["body"].(string)
+	label := strings.TrimSpace(c.Charset)
+	if c.responseAsBase64() {
+		label = "base64"
+	}
+	convert := label != "" && !strings.EqualFold(label, job.charset) &&
+		!(strings.EqualFold(label, "auto") && (job.charset != "" || job.encoded))
+	if c.ContentLengthLimit < 0 {
+		return errors.New("response byte limit cannot be negative")
+	}
+	if convert || c.ContentLengthLimit > 0 {
+		raw, err := originalBody(job.out, job.raw, job.encoded)
+		if err != nil {
+			return err
+		}
+		if c.ContentLengthLimit > 0 && len(raw) > c.ContentLengthLimit {
+			return errors.New("response exceeds the configured size limit")
+		}
+		if convert {
+			headers, _ := job.out["headers"].(map[string][]string)
+			body, err = decodeContent(raw, headers, label)
+			if err != nil {
+				return err
+			}
+			job.encoded = strings.EqualFold(label, "base64")
+			if job.encoded {
+				job.raw, job.parse = nil, false
+			} else if job.raw == nil {
+				job.raw = []byte(raw)
+			}
+			job.out["body"] = body
+		}
+	}
+	if c.ContentNotEmpty && body == "" {
+		return errors.New("response body is empty")
+	}
+	if c.ContentAsJson || (job.parse && convert) {
+		job.parse = true
+		return validateJSONBody(body, job.encoded)
+	}
+	return nil
+}
+
+func (v *client) waitRequest(ctx context.Context, c command) (result, error) {
+	s := strings.TrimSpace(c.WaitID)
 	id, _ := strconv.Atoi(s)
 	if s == "" && len(v.jobs) > 0 {
 		id = v.jobIDs()[0]
@@ -95,9 +145,17 @@ func (v *client) waitRequest(ctx context.Context, s string) (result, error) {
 		return nil, ctx.Err()
 	case <-job.done:
 	}
+	// Both channels can be closed. An interrupted wait must leave the job intact.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	delete(v.jobs, id)
+	v.last, v.lastRaw, v.lastBase64 = nil, nil, false
 	if job.out == nil {
 		job.out = result{}
+	}
+	if job.err == nil {
+		job.err = job.collectBody(c)
 	}
 	job.out["job"], job.out["jobs"], job.out["parsejson"] = id, v.jobIDs(), job.parse
 	if job.err == nil {

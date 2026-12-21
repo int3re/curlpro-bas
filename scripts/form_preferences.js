@@ -22,7 +22,9 @@
         if (control("ThreadList").length) {
             var jobs = root.find("[data-cp-jobs]");
             function jobOutputs() {
-                jobs.toggle(control("AsyncMode").prop("checked") || control("WaitAsync").prop("checked"));
+                var waiting = control("WaitAsync").prop("checked");
+                root.toggleClass("cp-waiting", !!waiting);
+                jobs.toggle(control("AsyncMode").prop("checked") || waiting);
             }
             control("AsyncMode").on("change", jobOutputs);
             control("WaitAsync").on("change", jobOutputs);

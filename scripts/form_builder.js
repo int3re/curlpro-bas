@@ -72,20 +72,29 @@
         var body;
         try { body = JSON.parse(text); } catch (_) { return null; }
         if (!body || typeof body !== "object") return null;
+        // JSON.parse keeps just the last occurrence of a key. Switching to
+        // the table would silently drop earlier entries on the first edit.
+        var members = 0;
+        text.replace(/"(?:\\.|[^"\\])*"\s*(:)?/g, function (_, colon) {
+            if (colon) members++;
+            return _;
+        });
         if (!Array.isArray(body)) {
             var keys = Object.keys(body);
+            if (members !== keys.length) return null;
             if (!keys.every(function (k) { return typeof body[k] === "string"; })) return null;
             return {object: true, items: keys.map(function (name) { return {name: name, value: body[name]}; })};
         }
         // Never discard unknown properties or convert typed data into strings.
         var valid = body.every(function (item) {
             if (!item || typeof item.name !== "string") return false;
+            members -= Object.keys(item).length;
             var allowed = isFile(item) ? ["name", "filename", "base64", "contentType"] : ["name", "value"];
             return Object.keys(item).every(function (k) {
                 return allowed.indexOf(k) >= 0 && typeof item[k] === "string";
             }) && (isFile(item) ? typeof item.filename === "string" : typeof item.value === "string");
         });
-        return valid ? {items: body} : null;
+        return valid && members === 0 ? {items: body} : null;
     }
 
     function serialize(model, advanced) {

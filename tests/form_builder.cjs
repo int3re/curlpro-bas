@@ -170,6 +170,7 @@ reopened.mode("raw");
 assert.equal(reopened.Body.value, "[[RAW]]");
 
 for (const source of ["[[JSON]]", '{"n":1234567890123456789}', '{"nested":{"foo":true}}',
+                      '{"key":"one","key":"two"}', '[{"name":"a","value":"1","value":"2"}]',
                       '[{"name":"a","value":"x","unknown":1}]', "[malformed"]) {
   const f = open({BodyMode:"advanced", FormBuilder:source});
   assert(f.FormBuilder.visible() && !f.advanced.get("grid").visible());

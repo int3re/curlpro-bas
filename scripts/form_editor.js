@@ -12,43 +12,69 @@
         return match ? mediaType(match[1]) : "";
     }
 
-    function parseCurl(text) {
-        var tokens = text.replace(/(?:\\|\^)\r?\n/g, " ").match(/'[^']*'|"(?:\\.|[^"\\])*"|[^\s'"]+/g);
-        var url, method, type = "", hasBody = false;
-        if (!tokens) return null;
-        function unquote(s) {
-            if (!s || !/^['"]/.test(s)) return s;
-            return s.slice(1, -1);
+    // Keep --option="quoted value" and -H'Name: value' in a single token.
+    // Never evaluate shell syntax or accept an unfinished quotation.
+    function curlTokens(text) {
+        text = text.replace(/(?:\\|\^)\r?\n/g, " ");
+        var tokens = [], part = "", quote = "", started = false;
+        for (var i = 0; i < text.length; i++) {
+            var ch = text.charAt(i);
+            if (quote) {
+                if (ch === quote) quote = "";
+                else if (quote === '"' && ch === "\\" && /["\\]/.test(text.charAt(i + 1))) part += text.charAt(++i);
+                else part += ch;
+            } else if (/\s/.test(ch)) {
+                if (started) tokens.push(part);
+                part = "";
+                started = false;
+            } else {
+                started = true;
+                if (ch === "'" || ch === '"') quote = ch;
+                else part += ch;
+            }
         }
+        if (quote) return null;
+        if (started) tokens.push(part);
+        return tokens;
+    }
+
+    function parseCurl(text) {
+        var tokens = curlTokens(text);
+        var url, method, type = "", hasBody = false, query = false;
+        if (!tokens) return null;
         for (var i = 1; i < tokens.length; ++i) {
-            var item = unquote(tokens[i]);
+            var item = tokens[i];
             if (item === "-X" || item === "--request") {
-                method = unquote(tokens[++i]);
+                method = tokens[++i];
                 if (!method) return null;
-            } else if (/^(?:-X|--request=)[a-z]+$/i.test(item)) {
+            } else if (/^(?:-X|--request=)[a-zA-Z]+$/.test(item)) {
                 method = item.replace(/^(?:-X|--request=)/, "");
             } else if (item === "-H" || item === "--header") {
                 if (!tokens[++i]) return null;
-                type = headerType(unquote(tokens[i])) || type;
-            } else if (/^--header=/.test(item)) {
-                type = headerType(item.slice(9) || unquote(tokens[++i])) || type;
+                type = headerType(tokens[i]) || type;
+            } else if (/^(?:-H|--header=)/.test(item)) {
+                type = headerType(item.replace(/^(?:-H|--header=)/, "")) || type;
             } else if (/^(?:-b|--cookie|-A|--user-agent|-e|--referer)$/.test(item)) {
                 if (!tokens[++i]) return null;
-            } else if (/^(?:-d|-F|--form|--data(?:-raw|-binary|-urlencode)?|--json)$/.test(item)) {
+            } else if (/^(?:-[dF]|--(?:form|data(?:-raw|-binary|-urlencode)?|json)(?:=|$))/.test(item)) {
                 hasBody = true;
-                if (item === "--json" && !type) type = "application/json";
-                if ((item === "-F" || item === "--form") && !type) type = "multipart/form-data";
-                if (!tokens[++i]) return null;
+                if (/^--json/.test(item) && !type) type = "application/json";
+                if (/^(?:-F|--form)/.test(item) && !type) type = "multipart/form-data";
+                if ((item.length === 2 || (item.slice(0, 2) === "--" && item.indexOf("=") < 0)) &&
+                    ++i >= tokens.length) return null;
+            } else if (item === "-G" || item === "--get") {
+                query = true;
             } else if (item === "-I" || item === "--head") {
                 method = "HEAD";
             } else if (/^(?:--compressed|--location|--silent|-[sSL]+)$/.test(item)) {
                 continue;
             } else {
-                if (url) return null;
-                url = item === "--url" || item === "--url=" ? unquote(tokens[++i]) : item.replace(/^--url=/, "");
+                if (url !== undefined) return null;
+                url = item === "--url" ? tokens[++i] : item.replace(/^--url=/, "");
+                if (!url) return null;
             }
         }
-        return {url: url, method: method || (hasBody ? "POST" : "GET"), type: type};
+        return {url: url, method: method || (hasBody && !query ? "POST" : "GET"), type: type};
     }
 
     function parseRequest(text) {

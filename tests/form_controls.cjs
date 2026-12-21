@@ -118,7 +118,7 @@ function openForm(name, storage, isedit) {
   else if (name === "Settings") load("profiles", env, name);
   else load("editor", env, config);
   load("preferences", env, config);
-  return {fields, save, reset, statuses, error, selectors, buttons, variants, jobs};
+  return {root, fields, save, reset, statuses, error, selectors, buttons, variants, jobs};
 }
 
 const data = {};
@@ -145,8 +145,10 @@ f.Http1.prop("checked", true).trigger("change");
 f.Http3.prop("checked", true).trigger("change");
 assert.equal(f.Http1.checked, false);
 f.WaitAsync.prop("checked", true).trigger("change");
+assert.equal(first.root["cp-waiting"], true);
 assert.equal(first.jobs.visible, true);
 f.AsyncMode.prop("checked", true).trigger("change");
+assert.equal(first.root["cp-waiting"], false);
 assert.equal(first.jobs.visible, true);
 assert.equal(f.WaitAsync.checked, false);
 f.CpBodyraw.checked = false;
@@ -230,6 +232,9 @@ for (const [raw, method, url] of [
   ['fetch("https://example.com/test", {"method": "PUT","headers":{"Authorization":"SECRET"}});', "PUT", "https://example.com/test"],
   ["GET /sample?auth=SECRET HTTP/1.1\r\nHost: test.local\r\nCookie: SECRET\r\n\r\n", "GET", "https://test.local/sample"],
   ["curl -X GET --url https://example.com -b 'SECRET'", "GET", "https://example.com/"],
+  ['curl --request="PATCH" --url="https://example.com/z" --data-raw="x=1"', "PATCH", "https://example.com/z"],
+  ["curl -G --data-urlencode 'q=task' https://example.com/search", "GET", "https://example.com/search"],
+  ["curl https://example.com/items -dq=12", "POST", "https://example.com/items"],
   ["curl -X POST -H 'Cookie: SECRET' 'https://example.com/json' --data-raw '{\"x\":\"SECRET\"}'", "POST", "https://example.com/json"],
 ]) {
   assert.deepEqual(paste(raw), {url, method, blocked: true, error: false});
@@ -239,6 +244,8 @@ for (const raw of [
   'curl "https://user:pass@example.com/"', 'curl "file:///test"', 'curl -H "x: private" https://example.com/{{VAR}}',
   'fetch(getLocation())', 'fetch("https://example.com/", {method: run()})', 'curl https://one.test/ https://two.test/',
   "GET /abc HTTP/1.1\r\nHost: user@host.local\r\n",
+  "curl 'https://example.com/unclosed",
+  'curl https://example.com --data="oops',
 ]) {
   const got = paste(raw);
   assert(!got.url && got.error && got.blocked, raw);
@@ -246,6 +253,8 @@ for (const raw of [
 assert(!paste("https://example.com/").blocked);
 for (const [command, expected] of [
   ["curl --request=PUT --url=https://example.com --json '{}'", "application/json"],
+  ['curl https://example.com --json="{\\"x\\":1}"', "application/json"],
+  ["curl -H'Content-Type: application/json' https://example.com -d'{}'", "application/json"],
   ["curl https://example.com -H 'Content-Type: text/plain; charset=UTF-8' -d 'test'", "text/plain"],
   ['fetch("https://example.com/", {"method":"POST","headers":{"Content-Type":"application/octet-stream"}})', "application/octet-stream"],
   ["POST /items HTTP/1.1\r\nHost: test.local\r\nContent-Type: multipart/form-data; boundary=a\r\n\r\n", "multipart/form-data"],

@@ -108,6 +108,10 @@ for (const action of manifest.actions) {
     }})},
     Invalid: msg => assert.fail(msg),
     GetInputConstructorValue: id => {
+      if (values.WaitAsync?.checked) {
+        assert(!["Method", "Url", "Body", "Headers", "FormFields", "FormBuilder", "FilePath"].includes(id),
+          "Resolved request input while waiting: " + id);
+      }
       const value = inputs[id] || values[id].value_string || String(values[id].value_number ?? "");
       return {original: value, updated: JSON.stringify(value)};
     },
@@ -143,7 +147,12 @@ for (const action of manifest.actions) {
       assert.equal(input.timeout, 30);
       assert.equal(input.redirects, true);
     }
-    if (input.op === "request") {
+    if (input.op === "request" && input.waitasync) {
+      assert.equal(input.url, undefined);
+      assert.equal(input.body, undefined);
+      assert.equal(input.headers, undefined);
+      assert.equal(input.charset, "auto");
+    } else if (input.op === "request") {
       assert.equal(input.url, inputs.Url);
       assert.equal(input.connecttimeout, 5);
       assert.equal(input.responsetimeout, 60);
@@ -191,11 +200,14 @@ for (const action of manifest.actions) {
     values.WaitAsync.checked = true;
     values.ThreadList.default_variable = "PENDING_IDS";
     values.ResultThreadId.default_variable = "DONE_ID";
+    values.CheckMatch.checked = true;
+    values.CheckResponseBody.checked = false;
     vm.runInNewContext(select, editor);
     runtime._result = () => '{"ok":true,"job":17,"jobs":[22]}';
     vm.runInNewContext(script.replace(/\)!\s*\n/g, ");\n"), runtime);
     assert.equal(runtime.VAR_DONE_ID, 17);
     assert.equal(runtime.VAR_PENDING_IDS[0], 22);
+    values.CheckMatch.checked = false;
     values.WaitAsync.checked = false;
     values.ExecuteCallback.checked = true;
     inputs.Code = "response.body = response.body.toUpperCase()";

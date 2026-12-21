@@ -255,12 +255,11 @@ func (v *client) execute(ctx context.Context, c command) (result, error) {
 		if c.AsyncMode {
 			return v.startRequest(ctx, c)
 		}
-		v.last = nil
-		v.lastRaw = nil
 		v.message = ""
 		if c.WaitAsync {
-			return v.waitRequest(ctx, c.WaitID)
+			return v.waitRequest(ctx, c)
 		}
+		v.last, v.lastRaw, v.lastBase64 = nil, nil, false
 		out, err := v.request(ctx, c)
 		if err == nil {
 			v.last = out
@@ -285,10 +284,13 @@ func (v *client) readResponse(c command) (result, error) {
 	case "url":
 		return result{"url": v.last["url"]}, nil
 	case "content":
-		if c.Charset == "" || v.last == nil {
+		if !c.ContentAsJson && (c.Charset == "" || v.last == nil) {
 			return result{"body": v.last["body"]}, nil
 		}
 		body, err := v.decodedContent(c.Charset)
+		if err == nil && c.ContentAsJson {
+			err = validateJSONBody(body, c.responseAsBase64())
+		}
 		return result{"body": body}, err
 	case "getheaders":
 		return result{"headers": v.last["headers"]}, nil
