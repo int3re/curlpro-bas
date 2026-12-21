@@ -1,4 +1,4 @@
-"""Inputs and outputs added in 1.2. IDs used by saved 1.1 actions stay stable."""
+"""Additional form controls. Keep the IDs used by saved actions stable."""
 
 
 def field(key, en, ru, value="", choices=()):
@@ -15,6 +15,7 @@ def extend(op, inputs, outputs):
         fields.extend([
             check("UsePreset", "Use a browser preset", "Использовать пресет для имитации браузера", True),
             check("CustomPresetEnabled", "Use custom settings", "Использовать пользовательские настройки"),
+            check("UseChromeHints", "Send requested Chrome Client Hints", "Отправлять запрошенные Chrome Client Hints", True),
             field("CustomPreset", "Custom settings (JSON)", "Пользовательские настройки (JSON)"),
             field("ClientCert", "Client certificate (PEM)", "Клиентский сертификат (PEM)"),
             field("ClientKey", "Path to a local key (PEM)", "Путь к локальному ключу (PEM)"),
@@ -94,6 +95,19 @@ def extend(op, inputs, outputs):
             field("Iterations", "Iterations", "Число итераций", "600000"),
             field("RandomSize", "Output size", "Размер результата", "32"),
             field("Alphabet", "Alphabet", "Алфавит"),
+            field("RandomMin", "Minimum (inclusive)", "Минимум включительно", "0"),
+            field("RandomMax", "Maximum (inclusive)", "Максимум включительно", "100"),
+            field("UUIDNamespace", "Namespace or UUID", "Пространство имён или UUID", "dns", ["dns", "url", "oid", "x500"]),
+            field("DigestLength", "Digest bytes (0 for default)", "Длина хеша в байтах (0 по умолчанию)", "0"),
+            field("HashAlgorithm", "Hash algorithm", "Хеш-функция", "sha256", ["sha256", "sha384", "sha512"]),
+            field("SignatureEncoding", "Signature encoding", "Кодировка подписи", "auto", ["auto", "base64", "base64url", "hex"]),
+            field("KeyFormat", "Private key format", "Формат закрытого ключа", "pkcs8", ["pkcs8", "pkcs1"]),
+            field("SaltEncoding", "Salt encoding", "Кодировка соли", "utf8", enc[1:]),
+            field("InfoEncoding", "Context encoding", "Кодировка контекста", "utf8", enc[1:]),
+            field("ScryptN", "Cost N", "Затраты N", "32768"),
+            field("ScryptR", "Block size r", "Размер блока r", "8"),
+            field("ScryptP", "Parallelization p", "Параллелизм p", "3"),
+            field("ScryptMaxMemory", "Memory limit (MiB)", "Лимит памяти (МиБ)", "128"),
         ])
         results.extend([("PublicKey", "Public key (PEM)", "Открытый ключ (PEM)", "_cpResult.publickey"),
                         ("PrivateKey", "Private key (PEM)", "Закрытый ключ (PEM)", "_cpResult.privatekey")])

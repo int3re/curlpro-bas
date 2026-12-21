@@ -36,7 +36,7 @@ function result(label, expr) {
       {id:"Check2",type:"check",data:false}
     ]});
 }
-function action(suffix, args={}, check="true") {
+function action(suffix, args={}, check="true", reportName=suffix) {
   const action = manifest.actions.find(a=>a.name==="CurlPro_"+suffix);
   if (!action) throw Error(suffix);
   tested.add(action.name);
@@ -57,18 +57,25 @@ function action(suffix, args={}, check="true") {
       params.push({id:key,type:"constr",class:"int",data});
       values["in"+key] = data;
     } else if(f.default_variable) {
-      params.push({id:key,type:"var",data:f.default_variable});
-      values["out"+key]="VAR_"+f.default_variable;
+      // The fixture uses explicit names both when executed and after the
+      // action is reopened in BAS, regardless of new form defaults.
+      const variable = "CURLPRO_" + key.toUpperCase();
+      params.push({id:key,type:"var",data:variable});
+      values["out"+key]="VAR_"+variable;
     } else {
       const data=String(args[key]??f.value_string);
       params.push({id:key,type:"constr",class:"string",data});
-      values["in"+key]=JSON.stringify(data);
+      // Keep the BAS marker editable. Expand only this fixture's Base64
+      // output in the compiled expression, without interpreting source text.
+      values["in"+key]=key==="FormBuilder" ?
+        data.split("[[CURLPRO_RESULT]]").map(part=>JSON.stringify(part)).join(" + String(VAR_CURLPRO_RESULT) + ") :
+        JSON.stringify(data);
     }
   }
   for(const k of Object.keys(args)) if(!fields[k]) throw Error(suffix+":"+k);
   const code=_.template(read(action.code[0].file))(values);
   block(code,{s:action.name,v:1,uw:"0",d:params});
-  result(suffix,check.replace(/@([A-Z]+)/g,"VAR_CURLPRO_$1"));
+  result(reportName,check.replace(/@([A-Z]+)/g,"VAR_CURLPRO_$1"));
 }
 result("start","true");
 action("Version",{},'@VERSION === ' + JSON.stringify(manifest.major_version+"."+manifest.minor_version) + ' && @COUNT >= 416');
@@ -187,6 +194,42 @@ action("Crypt",{Action:"pbkdf2-sha512",Key:"test input",KeyEncoding:"utf8",Salt:
 action("Crypt",{Action:"uuid-v4"},'@RESULT.length === 36 && @RESULT.charAt(14) === "4"');
 action("WebsocketSend",{Body:"closed",WsSendFailOnError:false},'!@WSOK && !!@ERROR');
 action("Reset");
+
+// 1.3. Keep the 1.1 and 1.2 action IDs stable. These controls store the same
+// source as the table editor, including repeated keys and a real BAS variable.
+action("Post",{Url:base+"/echo",BodyMode:"pairs",ContentType:"application/json",ContentAsJson:true,
+  FormFields:"tag=one\ntag=two\nempty=\nsign=a=b",Body:"unused"},
+  '@CONTENT.tag.length === 2 && @CONTENT.tag[1] === "two" && @CONTENT.empty === "" && @CONTENT.sign === "a=b"',
+  "PairsJSON");
+action("Post",{Url:base+"/echo",BodyMode:"pairs",FormFields:"q=раз + &\nq=two\nempty="},
+  '@CONTENT === "q=%D1%80%D0%B0%D0%B7+%2B+%26&q=two&empty="',"PairsEncoding");
+action("Post",{Url:base+"/echo",BodyMode:"advanced",FormFields:"unused=1",
+  FormBuilder:JSON.stringify([{name:"title",value:"one two"},{name:"title",value:"+"},{name:"empty",value:""}])},
+  '@CONTENT === "title=one+two&title=%2B&empty="',"AdvancedFields");
+action("Crypt",{Action:"convert",Body:"0001feff",InputEncoding:"hex",OutputEncoding:"base64"},
+  '@RESULT === "AAH+/w=="',"FileBase64");
+action("Post",{Url:base+"/multipart",BodyMode:"advanced",ContentType:"multipart/form-data",ContentAsJson:true,
+  FormBuilder:JSON.stringify([{name:"title",value:"BAS 1.3"},
+    {name:"part",filename:"example.bin",contentType:"application/octet-stream",base64:"[[CURLPRO_RESULT]]"}])},
+  '@CONTENT.title === "BAS 1.3" && @CONTENT.part.filename === "example.bin" && @CONTENT.part.base64 === @RESULT',
+  "MultipartVariable");
+action("Post",{Url:base+"/multipart",BodyMode:"advanced",ContentType:"multipart/form-data",Fail:false,
+  FormBuilder:JSON.stringify([{name:"part",filename:"example.bin",base64:"invalid*"}])},
+  '@STATUS === 0 && !!@ERROR',"InvalidFileBase64");
+action("Request",{Url:base+"/echo",Method:"PATCH",BodyMode:"advanced",ContentType:"application/json",
+  FormBuilder:JSON.stringify([{name:"message",value:"first\nsecond"}]),ContentAsJson:true},
+  '@CONTENT.message === "first\\nsecond" && !@ERROR',"RequestTable");
+action("Crypt",{Action:"uuid-v3",UUIDNamespace:"dns",Body:"example.com"},
+  '@RESULT === "9073926b-929f-31c2-abc9-fad77ae3e8eb"',"UUIDv3");
+action("Crypt",{Action:"uuid-v5",UUIDNamespace:"url",Body:"https://example.com"},
+  '@RESULT === "4fd35a71-71ef-5a55-a9d9-aa75c889a6d0"',"UUIDv5");
+action("Crypt",{Action:"random-int",RandomMin:7,RandomMax:7},'@RESULT === 7',"IntegerRange");
+action("Crypt",{Action:"sha3-224",Body:"abc"},
+  '@RESULT === "e642824c3f8cf24ad09234ee7d3c766fc9a3a5168d0c94ad73b46fdf"',"SHA3-224");
+action("Crypt",{Action:"shake128",Body:"abc",DigestLength:16},
+  '@RESULT === "5881092dd818bf5cf8a3ddb793fbcba7"',"SHAKE128");
+action("Crypt",{Action:"sha512-256",Body:"abc",OutputEncoding:"base64"},
+  '@RESULT === "UwSOJoGUHvmbLim3a0x9q+TC0MY0/G1G4OLxMQfnryM="',"SHA512-256");
 result("finish","true");
 lines.push("})!");
 if(tested.size!==manifest.actions.length) throw Error("Coverage incomplete");
@@ -201,7 +244,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 197) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -216,9 +259,13 @@ for (const block of blocks) {
         fields.Check.type !== "check" || fields.Check2.data !== false) throw Error("Invalid report form");
   } else if (data.s !== "load") {
     if (!tested.has(data.s)) throw Error("Unknown action " + data.s);
+    for (const field of data.d) {
+      if (field.type === "var" && field.data !== "CURLPRO_" + field.id.toUpperCase())
+        throw Error("Unexpected output in " + data.s + "." + field.id);
+    }
     covered.add(data.s);
   }
 }
-if (reports !== 86 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 99 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

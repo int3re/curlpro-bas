@@ -30,6 +30,8 @@ class Control {
   setAttribute(key, value) { this[key] = value; }
   is(selector) { assert.equal(selector, ":checked"); return this.checked; }
   closest(selector) { assert.equal(selector, "li"); return this; }
+  parent() { return this; }
+  css(key, value) { this.style[key] = value; return this; }
   toggle(visible) { this.visible = visible; }
   toggleClass(name, on) { this[name] = on; }
   on(events, callback) {
@@ -45,7 +47,8 @@ class Control {
 function collection(elements = []) {
   return {
     length: elements.length,
-    each(fn) { elements.forEach(el => fn.call(el)); },
+    each(fn) { elements.forEach((el, i) => fn.call(el, i)); },
+    map(fn) { return {get: () => elements.map((el, i) => fn.call(el, i))}; },
     on(events, fn) { elements.forEach(el => el.on(events, fn)); },
   };
 }
@@ -58,19 +61,22 @@ function openForm(name, storage, isedit) {
     AsyncMode: new Control(), WaitAsync: new Control(), RetryDelay_number: new Control("0"),
     Method: new Control("GET"), BodyMode: new Control("raw"), ContentType: new Control("application/json"),
     Status: new Control("CURLPRO_STATUS"), ProxyPassword: new Control(), Headers: new Control(),
+    Profile: new Control("chrome-158-windows"),
   };
+  fields.Headers.style = {height: "100px"};
   const radios = ["raw", "pairs", "advanced"].map(value =>
     fields["CpBody" + value] = new Control(value, value === "raw"));
   const save = new Control("save"), reset = new Control("reset");
   const statuses = ["save", "reset", "error"].map(v => new Control(v));
   const buttons = ["digest", "symmetric", "asymmetric", "kdf", "utilities"].map(v => new Control(v));
   const variants = {
+    Profile: ["brave-1-android", "chrome-158-windows", "chrome-158-linux", "chrome-157-windows"],
     Method: ["GET", "PUT", "POST"], ContentType: ["application/json"],
     Action: ["sha256", "sha512", "hmac-sha512", "aes-gcm-encrypt", "rsa-generate",
              "ed25519-sign", "hkdf-sha256", "pbkdf2-sha512", "uuid-v4"],
   };
   for (const id in variants) variants[id] = variants[id].map(v => new Control(v));
-  const selectors = {Action: new Control("string"), Method: new Control("string"),
+  const selectors = {Action: new Control("string"), Method: new Control("string"), Profile: new Control("string"),
     Url: new Control("string"), BodyMode: new Control("string"), RetryDelay: new Control("int"),
     ContentType: new Control("string")};
   root.find = panel.find = key => {
@@ -81,6 +87,7 @@ function openForm(name, storage, isedit) {
     if (key === "[data-cp-paste-error]") return error;
     if (key === "[data-cp-status]") return collection(statuses);
     if (key === "[data-cp-operation]") return collection(buttons);
+    if (["[data-cp-mode]", "[data-cp-hmac]", "[data-cp-field]", "[data-cp-note]"].includes(key)) return collection();
     const id = key.match(/data-(selector-id|result)="(\w+)"/);
     if (id) return id[1] === "selector-id" ? selectors[id[2]] : collection(variants[id[2]]);
     assert.fail("Unexpected selector " + key);
@@ -95,9 +102,10 @@ function openForm(name, storage, isedit) {
       assert.fail("Unexpected root " + key);
     },
   };
-  const config = {name, checks: ["Http1", "Http3", "AsyncMode", "WaitAsync"],
+  const config = {name, editors: ["Headers"], checks: ["Http1", "Http3", "AsyncMode", "WaitAsync"],
     variables: ["Status"], choices: ["Method", "BodyMode", "ContentType"], numbers: {RetryDelay: 60000}};
   if (name === "Crypt") load("groups", env, name);
+  else if (name === "Settings") load("profiles", env, name);
   else load("editor", env, config);
   load("preferences", env, config);
   return {fields, save, reset, statuses, error, selectors, buttons, variants};
@@ -123,6 +131,7 @@ assert.equal(f.BodyMode.val(), "pairs");
 f.ContentType.val("application/json;token=SECRET");
 f.ProxyPassword.val("SECRET");
 f.Headers.val("SECRET");
+f.Headers.style.height = "234px";
 f.Url.val("https://example.com/SECRET");
 f.Status.val("MY_STATUS");
 f.Method.val("PUT");
@@ -137,6 +146,8 @@ edit.BodyMode.val("advanced").trigger("change");
 assert(edit.CpBodyadvanced.checked);
 
 const second = openForm("Request", storage, false);
+assert.equal(second.fields.Headers.style.height, "234px");
+assert.equal(second.fields.Headers.val(), "");
 assert.equal(second.fields.Status.val(), "MY_STATUS");
 assert.equal(second.fields.Method.val(), "PUT");
 assert.equal(second.fields.RetryDelay_number.val(), "59");
@@ -144,12 +155,21 @@ assert.equal(second.fields.BodyMode.val(), "pairs");
 assert(second.fields.CpBodypairs.checked);
 assert.equal(openForm("Post", storage, false).fields.Method.val(), "GET");
 second.reset.trigger("click");
+assert.equal(second.fields.Headers.style.height, "100px");
 assert.equal(second.fields.Status.val(), "CURLPRO_STATUS");
 assert.equal(second.fields.BodyMode.val(), "raw");
 assert.equal(second.fields.Method.val(), "GET");
 assert.deepEqual(data, {});
 
 const noStorage = openForm("Request", null, false);
+const profiles = openForm("Settings", storage, false);
+profiles.fields.Profile.val("Windows chrome 158").trigger("input");
+assert.deepEqual(profiles.variants.Profile.map(c => c.visible), [false, true, false, false]);
+profiles.fields.Profile.val("chrome-158-windows").trigger("change");
+assert(profiles.variants.Profile.every(c => c.visible));
+profiles.selectors.Profile.val("expression");
+profiles.fields.Profile.val("[[PROFILE]]").trigger("input");
+assert(profiles.variants.Profile.every(c => c.visible));
 noStorage.save.trigger("click");
 assert.equal(noStorage.statuses[2].hidden, false);
 data["curlpro.bas.defaults.v1.Request"] = JSON.stringify({

@@ -159,7 +159,7 @@ func (t *thread) run(ctx context.Context, c command) (result, error) {
 	case "updates":
 		return checkUpdate(ctx)
 	case "examples":
-		return result{"link": "https://github.com/" + repo + "#примеры", "text": "GET https://example.com/ → [[CURLPRO_STATUS]], [[CURLPRO_CONTENT]]"}, nil
+		return result{"link": "https://github.com/" + repo + "#примеры", "text": "GET https://example.com/ → [[SAVED_STATUS]], [[SAVED_CONTENT]]"}, nil
 	case "client":
 		if c.Index != "" {
 			n, err := strconv.Atoi(c.Index)
@@ -207,13 +207,14 @@ func (v *client) execute(ctx context.Context, c command) (result, error) {
 		}
 		return result{"profile": v.config.Profile}, nil
 	case "proxy":
-		config := v.config
 		address, err := proxyAddress(c)
 		if err != nil {
 			return nil, err
 		}
-		config.Proxy = address
-		return result{}, v.configure(config)
+		// New requests and socket handshakes take a snapshot of this route.
+		// Keep the current session, pending jobs and open WebSocket intact.
+		v.config.Proxy = address
+		return result{}, nil
 	case "seterror":
 		v.message = c.Text
 		return result{}, nil
@@ -317,7 +318,9 @@ func validHeader(k, v string) bool {
 }
 
 func (t *client) request(ctx context.Context, c command) (result, error) {
-	r := cp.Request{Method: strings.ToUpper(strings.TrimSpace(c.Method)), URL: c.URL, Ctx: ctx, Protocol: c.Protocol}
+	// A non-nil empty override also clears a proxy set at session creation.
+	proxy := t.config.Proxy
+	r := cp.Request{Method: strings.ToUpper(strings.TrimSpace(c.Method)), URL: c.URL, Ctx: ctx, Protocol: c.Protocol, Proxy: &proxy}
 	switch r.Method {
 	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
 	default:
@@ -337,6 +340,7 @@ func (t *client) request(ctx context.Context, c command) (result, error) {
 	}
 	r.Headers = headers
 	r.SuppressHeaders = suppress
+	t.config.applyHintPrivacy(&r)
 	if err := applyRequestOptions(&r, c); err != nil {
 		return nil, err
 	}

@@ -1,6 +1,33 @@
 """Short field-level explanations rendered by the native BAS help popup."""
 
 
+MORE = {
+    "proxy": [
+        ("Leave the address empty for a direct connection.", "Пустая строка восстанавливает прямое соединение."),
+        ("SOCKS5A resolves hostnames on the proxy.", "При выборе SOCKS5A имена разрешаются на прокси-сервере."),
+        ("Select auto for a full URL.", "Если указан полный URL прокси, выберите тип auto."),
+        ("Use a BAS variable for the password.", "Пароль лучше указать через переменную BAS."),
+    ],
+    "settings": [
+        ("Type a browser, version or system to filter presets.", "Для поиска пресета введите название браузера, версию или систему."),
+        ("Custom JSON options have priority.", "Параметры из пользовательского JSON имеют приоритет."),
+        ("Persistent profiles exclude passwords and private keys.", "Постоянные профили не сохраняют пароли и закрытые ключи."),
+    ],
+    "setheader": [
+        ("The editor applies to the current client.", "Заголовки используются в следующих запросах текущего клиента."),
+        ("For example, Accept: suppresses the header.", "Например, Accept: удаляет заголовок."),
+        ("Clear headers removes the saved list.", "Чтобы удалить список, используйте действие «Очистить заголовки»."),
+        ("You may also supply a JSON object.", "Также можно указать заголовки в формате объекта JSON."),
+    ],
+    "examples": [
+        ("First select a preset in Settings.", "Выберите профиль в действии «Настройки»."),
+        ("For a GET request enter https://example.com/ and enable Save body.",
+         "В действии «Get запрос» укажите https://example.com/ и включите «Тело ответа»."),
+        ("The default variables are SAVED_STATUS and SAVED_CONTENT.", "Статус и тело сохранятся в SAVED_STATUS и SAVED_CONTENT."),
+    ],
+}
+
+
 TIPS = {
     "Http3": ("Select HTTP/3 for this request. Leave both HTTP version boxes clear to use the protocol setting.",
               "Выбирает HTTP/3 для этого запроса. Снимите оба флажка версии HTTP, чтобы использовать настройку протокола."),
@@ -43,11 +70,16 @@ TIPS = {
                   "Запустить запрос и сохранить его ID для получения результата в другом действии."),
     "WaitAsync": ("Get a background result by ID. Leave the ID blank to collect the oldest request.",
                   "Получить результат по ID. Оставьте ID пустым для самого раннего запроса."),
-    "Profile": ("Choose a built-in curlPro browser profile.", "Выберите встроенный профиль браузера из списка curlPro."),
+    "Profile": ("Filter by browser, version and OS separated by spaces.", "Для поиска введите браузер, версию и систему через пробел."),
     "UsePreset": ("Use the selected built-in profile.", "Применить выбранный встроенный профиль."),
     "CustomPresetEnabled": ("Show the JSON settings editor.", "Открыть редактор пользовательских параметров в JSON."),
     "DefaultHeaders": ("Apply the headers supplied by the selected profile.", "Применить заголовки выбранного профиля."),
     "Proxy": ("Leave empty for a direct connection.", "Оставьте поле пустым для прямого подключения."),
+    "ProxyLogin": ("Leave empty if authentication is not needed.", "Если авторизация не требуется, оставьте поле пустым."),
+    "UseChromeHints": ("Allow additional hints requested via Accept-CH.", "Разрешить отправку дополнительных подсказок по запросу Accept-CH."),
+    "ActionName": ("Optional name for error messages.", "Необязательное название действия для текста ошибки."),
+    "EnableDelay": ("Set a pause between attempts.", "Задать интервал между попытками."),
+    "LogRetryErrors": ("Log errors between attempts.", "Выводить ошибки повторных попыток в лог BAS."),
     "ProxyType": ("Use auto for a proxy URL containing a scheme.", "Если в URL прокси указана схема, выберите auto."),
     "ProxyPassword": ("Use a BAS variable for the password.", "Для пароля используйте переменную BAS."),
     "ParseJson": ("Convert a JSON response into a BAS object.", "Преобразовать JSON в объект BAS."),

@@ -16,7 +16,7 @@ import (
 type settingsFields struct {
 	ClientCert, ClientKey, CACert           string
 	PreferredDNS, DNSOverHTTPS, IPVersion   string
-	UseKeepAlive                            *bool
+	UseKeepAlive, UseChromeHints            *bool
 	ProfileFilePath, CustomPreset           string
 	DebugMode, DebugOnlyErrors              bool
 	DebugModeInput, DebugModeResult         *bool
@@ -31,13 +31,14 @@ type profileSettings struct {
 	Profile, IPVersion                           string
 	Timeout, ConnectTimeout, MaxRedirects, Limit int
 	DefaultHeaders, Redirects, UseKeepAlive      *bool
+	UseChromeHints                               *bool `json:",omitempty"`
 }
 
 func profileOf(c command) profileSettings {
 	return profileSettings{
 		Profile: c.Profile, IPVersion: c.IPVersion, Timeout: c.Timeout, ConnectTimeout: c.ConnectTimeout,
 		MaxRedirects: c.MaxRedirects, Limit: c.Limit, DefaultHeaders: c.DefaultHeaders,
-		Redirects: c.Redirects, UseKeepAlive: c.UseKeepAlive,
+		Redirects: c.Redirects, UseKeepAlive: c.UseKeepAlive, UseChromeHints: c.UseChromeHints,
 	}
 }
 
@@ -50,6 +51,8 @@ func overlayPreset(c *command, data []byte) error {
 		return invalid
 	}
 	p := profileOf(*c)
+	// Decode independently so a preset cannot mutate an explicit privacy opt-out.
+	p.UseChromeHints = nil
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	if d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF {
@@ -57,7 +60,29 @@ func overlayPreset(c *command, data []byte) error {
 	}
 	c.Profile, c.IPVersion, c.Timeout, c.ConnectTimeout = p.Profile, p.IPVersion, p.Timeout, p.ConnectTimeout
 	c.MaxRedirects, c.Limit, c.DefaultHeaders, c.Redirects, c.UseKeepAlive = p.MaxRedirects, p.Limit, p.DefaultHeaders, p.Redirects, p.UseKeepAlive
+	if p.UseChromeHints != nil && (c.UseChromeHints == nil || *c.UseChromeHints) {
+		c.UseChromeHints = p.UseChromeHints
+	}
 	return nil
+}
+
+// curlPro v0.41.1 applies SuppressHeaders after assembling each outgoing
+// request, including redirects and Critical-CH retries. Keep this list aligned
+// with the optional Accept-CH names supported by the pinned core. The three
+// baseline UA hints and ordinary profile headers are intentionally untouched.
+func (s settingsFields) applyHintPrivacy(r *cp.Request) {
+	if s.UseChromeHints == nil || *s.UseChromeHints {
+		return
+	}
+	r.SuppressHeaders = append(r.SuppressHeaders,
+		"Sec-CH-UA-Arch", "Sec-CH-UA-Bitness", "Sec-CH-UA-Form-Factors",
+		"Sec-CH-UA-Full-Version", "Sec-CH-UA-Full-Version-List", "Sec-CH-UA-Model",
+		"Sec-CH-UA-Platform-Version", "Sec-CH-UA-WoW64",
+		"Device-Memory", "Sec-CH-Device-Memory", "DPR", "Sec-CH-DPR",
+		"Viewport-Width", "Sec-CH-Viewport-Width", "Sec-CH-Viewport-Height",
+		"RTT", "Downlink", "ECT", "Sec-CH-Prefers-Color-Scheme",
+		"Sec-CH-Prefers-Reduced-Motion", "Sec-CH-Prefers-Reduced-Transparency",
+	)
 }
 
 // localDestination rejects remote volumes, device names and alternate streams,

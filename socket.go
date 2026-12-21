@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	cp "github.com/curlpro/curlpro"
 	"time"
+
+	cp "github.com/curlpro/curlpro"
 )
 
 func (v *client) disconnect() {
@@ -28,7 +29,8 @@ func (v *client) websocket(ctx context.Context, c command) (result, error) {
 	}
 	d := time.Duration(c.Timeout) * time.Second
 	if c.Op == "wsopen" {
-		ws, err := v.session.DialWebSocket(c.URL, cp.WebSocketOptions{Context: ctx, Timeout: d, MaxMessageSize: 16 << 20})
+		proxy := v.config.Proxy
+		ws, err := v.session.DialWebSocket(c.URL, cp.WebSocketOptions{Context: ctx, Timeout: d, MaxMessageSize: 16 << 20, Proxy: &proxy})
 		if err != nil {
 			return nil, err
 		}

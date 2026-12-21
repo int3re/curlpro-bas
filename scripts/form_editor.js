@@ -76,7 +76,8 @@
             if (!field.clientHeight) return;
             var first = Math.floor(field.scrollTop / 15);
             var count = Math.ceil(field.clientHeight / 15) + 1;
-            var lines = [], total = field.value.split("\n").length;
+            var text = field.value || (config.name === "SetHeader" ? field.placeholder : "");
+            var lines = [], total = text.split("\n").length;
             for (var i = first + 1; i <= Math.min(total, first + count); ++i) lines.push(i);
             gutter.style.height = field.clientHeight + "px";
             gutter.style.paddingTop = Math.max(0, 4 - field.scrollTop % 15) + "px";
@@ -93,6 +94,12 @@
         root.data("cpEditor", true);
         root.find("textarea#Headers, textarea#Body, textarea#FormFields, textarea#FormBuilder").each(function () {
             if (this.id === "Headers") this.placeholder = config.headerHint;
+            if (this.id === "Body") {
+                this.placeholder = "";
+                // Keep expression mode available without a dedicated 34px row.
+                var chooser = $(this).closest(".input-group").find(".dropdown-input-type");
+                chooser.css({position:"absolute", right:"1px", top:"1px", width:"auto", zIndex:5});
+            }
             numberLines(this);
         });
         var url = root.find("#Url"), message = root.find("[data-cp-paste-error]");

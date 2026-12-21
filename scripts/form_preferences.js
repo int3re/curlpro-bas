@@ -47,6 +47,9 @@
         });
         Object.keys(config.numbers).forEach(function (id) {
             register(id, "int", function (v) {
+                if (id === "RandomMin" || id === "RandomMax") {
+                    return typeof v === "string" && /^-?\d{1,16}$/.test(v) && Math.abs(Number(v)) <= config.numbers[id];
+                }
                 return typeof v === "string" && /^\d{1,8}$/.test(v) &&
                     Number(v) >= (id === "Attempts" ? 1 : 0) && Number(v) <= config.numbers[id];
             });
@@ -70,8 +73,19 @@
             if (c.kind === "check" || c.kind === "var") return true;
             return root.find('[data-selector-id="' + c.id + '"]').text().trim() === c.kind;
         }
+        var editors = (config.editors || []).map(function (id) {
+            var field = control(id);
+            return {key: id + "WindowHeight", field: field, initial: field.prop("style").height};
+        });
+        function validHeight(value) {
+            return typeof value === "number" && value >= 40 && value <= 1600 && value % 1 === 0;
+        }
         function collect() {
             var saved = {};
+            editors.forEach(function (item) {
+                var height = Math.round(parseFloat(item.field.prop("style").height));
+                if (validHeight(height)) saved[item.key] = height;
+            });
             controls.forEach(function (c) {
                 var value = c.kind === "check" ? c.field.prop("checked") : c.field.val();
                 if (literal(c) && c.valid(value)) saved[c.id] = value;
@@ -79,6 +93,10 @@
             return saved;
         }
         function apply(values) {
+            editors.forEach(function (item) {
+                if (values === null) item.field.css("height", item.initial);
+                else if (validHeight(values[item.key])) item.field.css("height", values[item.key] + "px");
+            });
             controls.forEach(function (c) {
                 if (!literal(c)) return;
                 var check = c.kind === "check";

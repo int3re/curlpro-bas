@@ -49,6 +49,9 @@ for (const action of manifest.actions) {
   _.template(read(action.interface))({});
   assert.equal(depth, 0);
   if (values.GetContent) {
+    assert.equal(values.Status.default_variable, "SAVED_STATUS");
+    assert.equal(values.Content.default_variable, "SAVED_CONTENT");
+    assert.equal(values.HeadersJson.default_variable, "SAVED_HEADERS");
     assert.equal(values.GetContent.checked, false);
     assert.equal(values.GetStatus.checked, true);
     assert.equal(values.GetHeaders.checked, false);
@@ -140,13 +143,13 @@ for (const action of manifest.actions) {
   vm.runInNewContext(source, runtime);
   if (action.name === "CurlPro_RestoreBrowserCookies") assert.equal(pageResult, "ok");
   if (values.Status && values.Url) {
-    assert.equal(runtime.VAR_CURLPRO_STATUS, 201);
-    assert.equal(runtime.VAR_CURLPRO_CONTENT, "Тест");
-    assert.equal(runtime.VAR_CURLPRO_HEADERSJSON, undefined);
+    assert.equal(runtime.VAR_SAVED_STATUS, 201);
+    assert.equal(runtime.VAR_SAVED_CONTENT, "Тест");
+    assert.equal(runtime.VAR_SAVED_HEADERS, undefined);
     runtime._result = () => '{"ok":false,"error":"timeout"}';
     vm.runInNewContext(source, runtime);
-    assert.equal(runtime.VAR_CURLPRO_STATUS, 0);
-    assert.equal(runtime.VAR_CURLPRO_CONTENT, "");
+    assert.equal(runtime.VAR_SAVED_STATUS, 0);
+    assert.equal(runtime.VAR_SAVED_CONTENT, "");
     assert.equal(runtime.VAR_CURLPRO_ERROR, "timeout");
     values.ExecuteCallback.checked = true;
     inputs.Code = "response.body = response.body.toUpperCase()";
@@ -161,7 +164,7 @@ for (const action of manifest.actions) {
     const hooks = script.replace(/\)!\s*\n/g, ");\n");
     runtime._result = () => '{"ok":true,"body":"example","status":200}';
     vm.runInNewContext(hooks, runtime);
-    assert.equal(runtime.VAR_CURLPRO_CONTENT, "EXAMPLE");
+    assert.equal(runtime.VAR_SAVED_CONTENT, "EXAMPLE");
     runtime._result = () => '{"ok":false,"error":"test","body":""}';
     vm.runInNewContext(hooks, runtime);
     assert.deepEqual(calls, [values.Method.value_string, 200, values.Method.value_string, "test"]);

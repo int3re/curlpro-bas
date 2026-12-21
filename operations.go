@@ -4,134 +4,157 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
-	"crypto/hmac"
+	"crypto/pbkdf2"
 	"crypto/rand"
-	"crypto/rsa"
-	"crypto/sha256"
-	"crypto/sha512"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/hex"
-	"encoding/pem"
 	"errors"
-	"unicode/utf8"
+	"strings"
+	"sync/atomic"
+
+	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/crypto/scrypt"
 )
 
-// Keys are action inputs, never persisted in the BAS client state.
+// Original text-only interface. The BAS bridge accepts typed results too.
 func transform(c command) (string, error) {
-	b64 := base64.StdEncoding
-	data := []byte(c.Body)
-	switch c.Action {
-	case "sha256":
-		digest := sha256.Sum256(data)
-		return hex.EncodeToString(digest[:]), nil
-	case "sha512":
-		digest := sha512.Sum512(data)
-		return hex.EncodeToString(digest[:]), nil
-	case "base64-encode":
-		return b64.EncodeToString(data), nil
-	case "base64-decode":
-		return asText(b64.DecodeString(c.Body))
-	case "random-32":
-		buf := make([]byte, 32)
-		if _, err := rand.Read(buf); err != nil {
-			return "", err
-		}
-		return b64.EncodeToString(buf), nil
-	case "rsa-oaep-encrypt", "rsa-oaep-decrypt":
-		return rsaText(c)
+	r, err := transformResult(c)
+	if err != nil {
+		return "", err
 	}
-	key, err := b64.DecodeString(c.Key)
-	if err != nil || len(key) == 0 {
-		return "", errors.New("expected a Base64 key")
+	s, ok := r["value"].(string)
+	if !ok {
+		return "", errors.New("expected a text operation")
 	}
-	switch c.Action {
-	case "hmac-sha256":
-		mac := hmac.New(sha256.New, key)
-		mac.Write(data)
-		return hex.EncodeToString(mac.Sum(nil)), nil
-	case "hkdf-sha256":
-		material, err := hkdf.Key(sha256.New, key, []byte(c.Salt), c.Info, 32)
-		if err != nil {
-			return "", err
-		}
-		return b64.EncodeToString(material), nil
-	case "aes-gcm-encrypt", "aes-gcm-decrypt":
+	return s, nil
+}
+
+func (c command) symmetric(data []byte, decrypt bool) (result, error) {
+	key, err := c.secretBytes()
+	if err != nil {
+		return nil, err
+	}
+	aad, err := decodeField(c.Info, c.InfoEncoding)
+	if err != nil {
+		return nil, errors.New("invalid additional data encoding")
+	}
+	var aead cipher.AEAD
+	switch {
+	case strings.HasPrefix(c.Action, "aes-gcm-"):
 		block, err := aes.NewCipher(key)
 		if err != nil {
-			return "", err
+			return nil, errors.New("AES-GCM expects a 16, 24 or 32 byte key")
 		}
-		aead, err := cipher.NewGCMWithRandomNonce(block)
+		// AES-GCM generates and prepends its own nonce. Preserve the 1.1 wire format.
+		aead, err = cipher.NewGCMWithRandomNonce(block)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		if c.Action == "aes-gcm-encrypt" {
-			return b64.EncodeToString(aead.Seal(nil, nil, data, []byte(c.Info))), nil
-		}
-		msg, err := b64.DecodeString(c.Body)
-		if err != nil {
-			return "", err
-		}
-		return c.plaintext(aead.Open(nil, nil, msg, []byte(c.Info)))
-	}
-	return "", errors.New("unsupported operation")
-}
-
-func asText(data []byte, err error) (string, error) {
-	if err != nil {
-		return "", err
-	}
-	if !utf8.Valid(data) {
-		return "", errors.New("expected UTF-8 data")
-	}
-	return string(data), nil
-}
-
-// transformResult encodes binary plaintext for the requested output format.
-// The original text interface still rejects invalid UTF-8 before JSON encoding.
-func (c command) plaintext(data []byte, err error) (string, error) {
-	if err != nil {
-		return "", err
-	}
-	switch c.OutputEncoding {
-	case "hex", "base64", "base64url":
-		return string(data), nil
+	case strings.HasPrefix(c.Action, "chacha20-poly1305-"):
+		aead, err = chacha20poly1305.New(key)
+	case strings.HasPrefix(c.Action, "xchacha20-poly1305-"):
+		aead, err = chacha20poly1305.NewX(key)
 	default:
-		return asText(data, nil)
+		return nil, errors.New("unknown cipher")
 	}
+	if err != nil {
+		return nil, errors.New("ChaCha20-Poly1305 expects a 32 byte key")
+	}
+	// All three formats are nonce || ciphertext || authentication tag.
+	n := aead.NonceSize()
+	if decrypt {
+		if len(data) < n+aead.Overhead() {
+			return nil, errors.New("incomplete encrypted message")
+		}
+		msg, err := aead.Open(nil, data[:n], data[n:], aad)
+		if err != nil {
+			return nil, errors.New("cannot authenticate encrypted message")
+		}
+		return c.encoded(msg, "utf8")
+	}
+	nonce := make([]byte, n)
+	if n > 0 {
+		if _, err := rand.Read(nonce); err != nil {
+			return nil, err
+		}
+	}
+	return c.encoded(aead.Seal(nonce, nonce, data, aad), "base64")
 }
 
-func rsaText(c command) (string, error) {
-	b, _ := pem.Decode([]byte(c.Key))
-	if b == nil {
-		return "", errors.New("expected a PEM key")
-	}
-	if c.Action == "rsa-oaep-encrypt" {
-		pub, err := x509.ParsePKIXPublicKey(b.Bytes)
-		if err != nil {
-			return "", errors.New("expected a public key in SPKI format")
-		}
-		key, ok := pub.(*rsa.PublicKey)
-		if !ok || key.Size() < 256 {
-			return "", errors.New("expected an RSA public key of at least 2048 bits")
-		}
-		msg, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, key, []byte(c.Body), nil)
-		if err != nil {
-			return "", err
-		}
-		return base64.StdEncoding.EncodeToString(msg), nil
-	}
-	pk, err := x509.ParsePKCS8PrivateKey(b.Bytes)
+func (c command) deriveKey() (result, error) {
+	key, err := c.secretBytes()
 	if err != nil {
-		return "", errors.New("expected a private key in PKCS#8 format")
+		return nil, err
 	}
-	key, ok := pk.(*rsa.PrivateKey)
-	if !ok || key.Size() < 256 {
-		return "", errors.New("expected an RSA private key of at least 2048 bits")
-	}
-	msg, err := base64.StdEncoding.DecodeString(c.Body)
+	salt, err := decodeField(c.Salt, c.SaltEncoding)
 	if err != nil {
-		return "", err
+		return nil, errors.New("invalid salt encoding")
 	}
-	return c.plaintext(rsa.DecryptOAEP(sha256.New(), nil, key, msg, nil))
+	n := c.KeyLength
+	if n == 0 {
+		n = 32
+	}
+	if n < 1 || n > 4096 {
+		return nil, errors.New("expected 1..4096 output bytes")
+	}
+	algo, h, _ := strings.Cut(c.Action, "-")
+	var material []byte
+	switch algo {
+	case "hkdf":
+		info, e := decodeField(c.Info, c.InfoEncoding)
+		if e != nil {
+			return nil, errors.New("invalid HKDF context encoding")
+		}
+		material, err = hkdf.Key(digests[h], key, salt, string(info), n)
+	case "pbkdf2":
+		if len(salt) < 8 || c.Iterations < 1 || c.Iterations > 2000000 || n > 128 {
+			return nil, errors.New("PBKDF2 expects at least 8 salt bytes, 1..2000000 iterations and at most 128 output bytes")
+		}
+		material, err = pbkdf2.Key(digests[h], string(key), salt, c.Iterations, n)
+	case "scrypt":
+		material, err = c.scryptKey(key, salt, n)
+	default:
+		return nil, errors.New("unknown KDF")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return c.encoded(material, "base64")
+}
+
+// All BAS threads share a process. Limit scrypt's main working buffers both
+// per call and across simultaneously active calls, including multiple projects.
+var scryptInUse atomic.Int64
+
+const scryptBudget = 256 << 20
+
+func (c command) scryptKey(key, salt []byte, size int) ([]byte, error) {
+	n, r, p, limit := c.ScryptN, c.ScryptR, c.ScryptP, c.ScryptMaxMemory
+	if n == 0 {
+		n = 32768
+	}
+	if r == 0 {
+		r = 8
+	}
+	if p == 0 {
+		p = 3
+	}
+	if limit == 0 {
+		limit = 128
+	}
+	if len(salt) < 8 || size < 1 || size > 128 {
+		return nil, errors.New("scrypt expects at least 8 salt bytes and 1..128 output bytes")
+	}
+	if n < 2 || n > 131072 || n&(n-1) != 0 || r < 1 || r > 32 || p < 1 || p > 16 || n*r*p > 1<<21 {
+		return nil, errors.New("scrypt requires a power of two N=2..131072, r=1..32, p=1..16 and N*r*p <= 2097152")
+	}
+	// Size of the V, XY and B buffers allocated by x/crypto/scrypt.
+	memory := int64(128*r) * (int64(n+p) + 2)
+	if limit < 1 || limit > 256 || memory > int64(limit)<<20 {
+		return nil, errors.New("scrypt exceeds the selected memory limit (1..256 MiB)")
+	}
+	total := scryptInUse.Add(memory)
+	defer scryptInUse.Add(-memory)
+	if total > scryptBudget {
+		return nil, errors.New("scrypt memory in use, retry when other jobs finish")
+	}
+	return scrypt.Key(key, salt, n, r, p, size)
 }

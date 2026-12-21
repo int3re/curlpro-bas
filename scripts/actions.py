@@ -4,10 +4,14 @@ import json
 
 import handlers
 from controls import extend
-from form_hints import field_help
+from form_hints import MORE, field_help
 from layout import CHECKS, INLINE, NUMBERS, PAIRS, REQUEST_OUTPUTS, VISIBLE, arrange, preferences
 
 DEFAULT = "chrome-158-windows"
+# Only affects newly added blocks. Existing BAS projects restore values by the original field IDs.
+SAVED = {"Status": "SAVED_STATUS", "Content": "SAVED_CONTENT", "HeadersJson": "SAVED_HEADERS",
+         "Header": "SAVED_HEADER", "SelectedProfile": "IMPERSONATE"}
+
 
 
 def js(value):
@@ -45,7 +49,7 @@ def generate(folder, profiles):
                 fields[key] = "<%= _.template($('#" + widget + "').html())({" + options + "}) %>"
                 select.append('var ' + var + ' = $("#' + key + '").is(":checked");')
                 args.append(var + ":" + var)
-                if key in ("DefaultHeaders", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
+                if key in ("DefaultHeaders", "UseChromeHints", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
                            "ContentNotEmpty", "ContentAsJson", "GetAllRedirectHeaders", "DelayPow", "LogRetryErrors",
                            "NotContainsCode", "NotContainsBodyText", "NotContainsHeadersText", "AsyncMode", "WaitAsync",
                            "UseKeepAlive", "DebugMode", "DebugModeInput", "DebugModeResult", "DebugToLog",
@@ -54,19 +58,21 @@ def generate(folder, profiles):
                     payload.append(key.lower() + ":" + condition + "<%= " + var + " %>")
                 continue
             if key in NUMBERS:
+                minimum = -NUMBERS[key] if key in ("RandomMin", "RandomMax") else int(key == "Attempts")
                 opts = ("id:" + js(key) + ",description:" + label(english, russian) +
                         ',default_selector:"int",disable_string:true,value_number:' + default +
-                        ',min_number:' + ("1" if key == "Attempts" else "0") + ',max_number:' + str(NUMBERS[key]))
+                        ',min_number:' + str(minimum) + ',max_number:' + str(NUMBERS[key]))
             if op == "request" and key in PAIRS:
                 opts += ",dont_use_top:true,dont_use_col:true"
             opts += visible(key)
-            opts += field_help(op, key, label(english, russian), label)
+            if key != "Headers":
+                opts += field_help(op, key, label(english, russian), label)
             if key in handlers.CALLBACKS or key in ("BodyMode", "Code"):
                 opts += ",disable_expression:true"
             if choices:
                 opts += ",variants:" + js(choices) + ",variants_are_text:true"
             if key in ("Body", "Headers", "Key", "Code", "FormFields", "FormBuilder", "CustomPreset", "InputValidHeaders"):
-                height = 220 if op == "setheader" else (120 if key == "Body" else 100)
+                height = 265 if op == "setheader" else (120 if key == "Body" or key == "Headers" and name == "Post" else 100)
                 opts += ",use_textarea:true,textarea_height:" + str(height)
                 if key == "Headers":
                     opts += ",disable_expression:true,disable_type_chooser:true,replace_linebreaks:true"
@@ -166,15 +172,27 @@ def generate(folder, profiles):
 
         for key, english, russian, expr in outputs:
             var = "out" + key
+            default_name = "SAVED_URL" if name == "Url" else SAVED.get(key, "CURLPRO_" + key.upper())
+            if default_name != "CURLPRO_" + key.upper() or len(outputs) == 1:
+                english, russian = "Variable to save the result", "Переменная, в которую сохранить результат"
             opts = "id:" + js(key) + ",description:" + label(english, russian)
-            opts += ',default_variable:"CURLPRO_' + key.upper() + '"'
+            opts += ",default_variable:" + js(default_name)
             opts += visible(key)
-            opts += field_help(op, key, label(english, russian), label)
+            help_text = field_help(op, key, label(english, russian), label)
+            if not help_text:
+                help_text = ",help:{title:" + label(english, russian) + ",description:" + label(
+                    "Use a variable name without brackets.", "Укажите имя переменной без квадратных скобок.") + ",examples:[],plain_text:true}"
+            opts += help_text
             fields[key] = "<%= _.template($('#variable_constructor').html())({" + opts + "}) %>"
             value = 'this.$el.find("#' + key + '").val().toUpperCase()'
             if VISIBLE.get(key) in input_keys:
                 # Disabled outputs may contain an empty or unfinished variable name.
                 value = 'in' + VISIBLE[key] + ' ? ' + value + ' : "CURLPRO_' + key.upper() + '"'
+            if op == "crypt":
+                generate = '/^(rsa|ed25519)-generate$/.test(inAction.original)'
+                hidden = generate if key == "Result" else "!" + generate
+                # Dynamic operations may produce either kind of result.
+                value = '(' + hidden + ' && /^[a-z0-9-]+$/.test(inAction.original) && !/^[A-Z0-9_А-ЯЁ]+$/.test(' + value + ') ? ' + js(default_name) + ' : ' + value + ')'
             select.append('var ' + var + ' = ' + value + ';')
             select.append('if(!/^[A-Z0-9_А-ЯЁ]+$/.test(' + var + ')){Invalid(' +
                           label("Invalid variable name", "Неверное имя переменной") + ');return;}')
@@ -201,9 +219,12 @@ def generate(folder, profiles):
             preview.append("<prop name='" + outputs[0][0] + "' is_variable='true' />")
 
         ui.extend(arrange(name, op, fields, label))
-        label(help_en, help_ru)
-        ui.extend(['</div>', '<div class="tooltipinternal">',
-                   '<div class="tr tooltip-paragraph-first-fold">' + help_en + '</div>', '</div>',
+        ui.extend(['</div>', '<div class="tooltipinternal">'])
+        for i, (en_text, ru_text) in enumerate([(help_en, help_ru), *MORE.get(op, [])]):
+            label(en_text, ru_text)
+            fold = "first-fold" if i < 4 else "fold"
+            ui.append(f'<div class="tr tooltip-paragraph-{fold}">{en_text}</div>')
+        ui.extend(['</div>',
                    *preferences(name, fields, label),
                    '''<%= _.template($('#back').html())({action:"executeandadd",visible:true}) %>'''])
         select.extend(["var code = loader.GetAdditionalData() + _.template($('#" + base +
@@ -222,22 +243,22 @@ def generate(folder, profiles):
         action(action_id, en, ru, action_id.lower(),
            "Starts a fresh session in this thread. An empty proxy uses a direct connection.",
            "Создаёт новую сессию для текущего потока. Пустое поле прокси означает прямое соединение.",
-           [("Profile", "curlPro profile", "Профиль curlPro", DEFAULT, profiles),
+           [("Profile", "curlPro profile", "Версия браузера для имитации", DEFAULT, profiles),
             ("Proxy", "Proxy URL (optional)", "URL прокси (необязательно)", "", []),
             ("Timeout", "Timeout in seconds (1–3600)", "Тайм-аут в секундах (1–3600)", "30", []),
             ("Redirects", "Follow redirects", "Следовать перенаправлениям", "true", ["true", "false"]),
             ("MaxRedirects", "Maximum redirects (1–100)", "Максимум перенаправлений (1–100)", "20", []),
             ("ConnectTimeout", "Connection timeout (0 inherits total)", "Тайм-аут соединения (0 для общего)", "0", []),
             ("Limit", "Response limit in MiB (1–64)", "Лимит ответа в МиБ (1–64)", "16", []),
-            ("DefaultHeaders", "Profile headers", "Заголовки профиля", "true", ["true", "false"])])
+            ("DefaultHeaders", "Profile headers", "Устанавливать дефолтные заголовки браузера", "true", ["true", "false"])])
 
-    for name, en, ru, method in (("Get", "GET", "GET-запрос", "GET"),
-                                  ("Post", "POST", "POST-запрос", "POST"),
+    for name, en, ru, method in (("Get", "GET", "Get запрос", "GET"),
+                                  ("Post", "POST", "Post запрос", "POST"),
                                   ("Request", "HTTP request", "HTTP-запрос", None)):
         methods = {"GET": ["GET", "HEAD", "OPTIONS", "DELETE"], "POST": ["POST", "PUT", "PATCH", "DELETE"]}
-        fields = [("Method", "HTTP method", "Метод HTTP", method or "GET",
+        fields = [("Method", "HTTP method", "Метод", method or "GET",
                    methods.get(method, ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]))]
-        fields.append(("Url", "URL", "URL", "", []))
+        fields.append(("Url", "URL", "Url", "", []))
         if method != "GET":
             fields.extend([("Body", "Request body", "Данные запроса", "", []),
                            ("ContentType", "Content-Type", "Content-Type", "application/x-www-form-urlencoded" if method else "",
@@ -249,10 +270,10 @@ def generate(folder, profiles):
                        ("UseCookies", "Use session cookies", "Использовать cookies из памяти", "true", []),
                        ("UseHeaders", "Use session headers", "Использовать заголовки из памяти", "true", []),
                        ("Headers", "Headers (one per line)", "Заголовки, по одному в строке", "", []),
-                       ("ConnectTimeout", "Connection timeout (seconds)", "Ожидание соединения (сек.)", "5", []),
-                       ("ResponseTimeout", "Response timeout (seconds)", "Ожидание ответа (сек.)", "60", []),
-                       ("FilePath", "Save to a new file", "Путь к новому файлу", "", []),
-                       ("CheckMatch", "Check response", "Проверка ответа на совпадение", "false", []),
+                       ("ConnectTimeout", "Connection timeout (seconds)", "Время ожидания соединения (секунды)", "5", []),
+                       ("ResponseTimeout", "Response timeout (seconds)", "Время ожидания ответа (секунды)", "60", []),
+                       ("FilePath", "Save to a new file", "Путь к файлу", "", []),
+                       ("CheckMatch", "Check response", "Проверка ответа на совпадения", "false", []),
                        ("Match", "Expected text", "Ожидаемый текст", "", []),
                        ("Fail", "Call fail() on error", "Вызывать fail() при ошибке", "true", []),
                        ("Rollback", "Restore cookies on failure", "Восстанавливать cookies при ошибке", "true", []),
@@ -283,9 +304,9 @@ def generate(folder, profiles):
             ("Headers", "Header list (JSON or lines)", "Список заголовков (JSON или строки)", "", [])])
     action("ClearHeaders", "Clear headers", "Очистить заголовки", "clearheaders",
            "Removes custom session headers.", "Удаляет добавленные заголовки сессии.")
-    action("Reset", "Reset session", "Сбросить сессию", "reset",
+    action("Reset", "Reset session", "Сброс", "reset",
            "Clears cookies, connections and settings for this thread.",
-           "Закрывает соединения, очищает cookies и настройки текущего потока.")
+           "Перезапустить текущую сессию HTTP-клиента и очистить cookies, прокси, пользовательские заголовки, состояние ответа и соединения.")
     action("Profiles", "List profiles", "Список профилей", "profiles",
            "Returns the profiles built into this DLL.", "Возвращает список профилей, встроенных в DLL.",
            outputs=[("Profiles", "Profile list", "Список профилей", "_cpResult.profiles")])
@@ -301,27 +322,31 @@ def generate(folder, profiles):
                     ("Latest", "Latest release", "Последний релиз", "_cpResult.latest"),
                     ("Link", "Release URL", "Ссылка на релиз", "_cpResult.link")])
     action("Proxy", "Proxy", "Прокси", "proxy",
-           "Start a new session with the selected proxy. Leave empty for direct access.",
-           "Создаёт новую сессию с указанным прокси. Пустое поле включает прямое соединение.",
-           [("Proxy", "Proxy URL or host and port", "URL прокси или адрес с портом", "", []),
-            ("ProxyType", "Proxy type", "Тип прокси", "auto", ["auto", "http", "https", "socks5", "socks5a", "socks5h"]),
+           "Use the selected proxy for subsequent requests until it is changed or reset.",
+           "Установить прокси текущего HTTP-клиента. Следующие запросы используют его до изменения или сброса.",
+           [("Proxy", "Proxy URL or host and port", "Прокси", "", []),
+            ("ProxyType", "Proxy type", "Тип прокси", "SOCKS5A", ["SOCKS5A", "SOCKS5", "HTTP", "HTTPS", "auto"]),
             ("ProxyLogin", "Proxy login", "Логин прокси", "", []),
-            ("ProxyPassword", "Proxy password (use a variable)", "Пароль прокси (используйте переменную)", "", [])])
+            ("ProxyPassword", "Proxy password (use a variable)", "Пароль прокси", "", [])])
     action("ClientId", "HTTP client index", "Индекс HTTP-клиента", "client",
            "Choose a client in this BAS thread. An empty index returns the current one.",
            "Выбирает клиент текущего потока. Пустое поле возвращает текущий индекс.",
            [("Index", "Client index", "Индекс клиента", "", [str(n) for n in range(16)])],
            [("Client", "Active client", "Текущий клиент", "_cpResult.index")])
     for name, en, ru, field, expr in [
-        ("Url", "Current URL", "Текущий URL", "FinalUrl", '_cpResult.url || ""'),
-        ("GetHeaders", "Get headers", "Все заголовки ответа", "HeadersJson", "JSON.stringify(_cpResult.headers || {})"),
+        ("Url", "Current URL", "Текущий Url", "FinalUrl", '_cpResult.url || ""'),
+        ("GetHeaders", "Get headers", "Содержание заголовков", "HeadersJson", "JSON.stringify(_cpResult.headers || {})"),
         ("GetStatus", "Get status", "Статус ответа", "Status", "_cpResult.status || 0"),
-        ("Error", "Last error", "Текст ошибки", "Error", '_cpResult.message || ""'),
+        ("Error", "Last error", "Получить текст ошибки", "Error", '_cpResult.message || ""'),
         ("WasError", "Was there an error", "Была ли ошибка", "Failed", "_cpResult.failed")]:
-        action(name, en, ru, name.lower(), "Read the active client's last result.",
-               "Возвращает последний результат выбранного клиента.", outputs=[(field, en, ru, expr)])
+        hint = {"Url": "Вернуть текущий URL HTTP-клиента.", "GetStatus": "Вернуть статус последнего ответа HTTP-клиента.",
+                "GetHeaders": "Вернуть все заголовки последнего ответа в формате JSON.",
+                "Error": "Вернуть текст последней ошибки HTTP-клиента.",
+                "WasError": "Проверить, была ли ошибка у текущего HTTP-клиента."}
+        action(name, en, ru, name.lower(), "Read the last result: " + en,
+               hint[name], outputs=[(field, en, ru, expr)])
     action("Content", "Response content", "Содержание ответа", "content",
-           "Read the last response as text or JSON.", "Возвращает тело последнего ответа в выбранной кодировке или как JSON.",
+           "Read the last response as text or JSON.", "Вернуть тело ответа последнего запроса HTTP-клиента.",
            [("ParseJson", "Parse JSON", "Парсить как JSON", "false", []),
             ("Charset", "Encoding", "Кодировка", "auto", ["auto", "utf-8", "windows-1251", "base64"])],
            [("Content", "Response content", "Содержание ответа", '(<%= inParseJson %> ? JSON.parse(_cpResult.body) : (_cpResult.body || ""))')])
@@ -368,8 +393,12 @@ def generate(folder, profiles):
                                    ("Frame", "Frame data", "Данные фрейма", '_cpResult.body || ""')])
     action("WebsocketClose", "Close WebSocket", "Закрыть WebSocket", "wsclose",
            "Close the current WebSocket.", "Закрывает WebSocket текущего клиента.")
-    hashes = ["sha256", "sha224", "sha384", "sha512", "sha3-256", "sha3-512"]
+    hashes = ["sha256", "sha224", "sha384", "sha512", "sha512-224", "sha512-256",
+              "sha3-224", "sha3-256", "sha3-384", "sha3-512"]
     operations = hashes + ["hmac-" + h for h in hashes] + [
+        "shake128", "shake256", "scrypt", "random-int", "uuid-v3", "uuid-v5",
+        "chacha20-poly1305-encrypt", "chacha20-poly1305-decrypt",
+        "xchacha20-poly1305-encrypt", "xchacha20-poly1305-decrypt", "rsa-pkcs1-sign", "rsa-pkcs1-verify",
         "aes-gcm-encrypt", "aes-gcm-decrypt", "rsa-oaep-encrypt", "rsa-oaep-decrypt",
         "rsa-generate", "rsa-pss-sign", "rsa-pss-verify", "ed25519-generate", "ed25519-sign", "ed25519-verify",
         "hkdf-sha256", "hkdf-sha512", "pbkdf2-sha256", "pbkdf2-sha512", "base64-encode", "base64-decode",
@@ -379,9 +408,9 @@ def generate(folder, profiles):
            "Ввод в UTF-8 или шифротекст Base64. Передавайте ключи через переменные. Форматы описаны в README.",
            [("Action", "Operation", "Операция", "sha256", operations),
             ("Body", "Input data", "Входные данные", "", []),
-            ("Key", "Key (Base64 or PEM)", "Ключ (Base64 или PEM)", "", []),
-            ("Salt", "HKDF salt", "Соль HKDF", "", []),
-            ("Info", "HKDF context or AES additional data", "Контекст HKDF или дополнительные данные AES", "", [])],
+            ("Key", "Key", "Ключ", "", []),
+            ("Salt", "Salt", "Соль", "", []),
+            ("Info", "Context or additional data", "Контекст или дополнительные данные", "", [])],
            [("Result", "Output", "Результат", "_cpResult.value")])
     action("Examples", "Examples", "Примеры", "examples",
            "Return a quick example and documentation link.", "Возвращает пример и ссылку на документацию.",
