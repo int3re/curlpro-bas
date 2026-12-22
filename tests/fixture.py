@@ -2,11 +2,27 @@
 
 import asyncio
 import base64
+import ssl
+from pathlib import Path
 
 from aiohttp import web
 
 
 async def handler(request):
+    if request.path == "/chips-opaque":
+        return web.Response(content_type="text/html",text='<iframe credentialless src="http://127.0.0.1:18762/chips-set?value=opaque"></iframe>')
+    if request.path == "/chips-top":
+        return web.Response(content_type="text/html",text='<iframe src="http://127.0.0.1:18762/chips-set?value=cross"></iframe>')
+    if request.path == "/chips-nested":
+        return web.Response(content_type="text/html",text='<iframe src="http://localhost:18762/chips-top"></iframe>')
+    if request.path == "/chips-set":
+        value = request.query.get("value", "same")
+        if value not in ("same", "cross", "opaque"):
+            raise web.HTTPBadRequest()
+        return web.Response(content_type="text/html",text="<p>Partition test</p>",headers={"Set-Cookie":f"chips={value}; Path=/chips-proof; SameSite=None; Secure; HttpOnly; Partitioned"})
+    if request.path == "/chips-proof":
+        raw=request.headers.get("Cookie","")
+        return web.json_response({"same":"chips=same" in raw,"cross":"chips=cross" in raw,"opaque":"chips=opaque" in raw})
     if request.path == "/ws":
         if request.query.get("verify") and request.headers.get("X-Test") != "socket":
             raise web.HTTPBadRequest()
@@ -108,4 +124,16 @@ async def handler(request):
 if __name__ == "__main__":
     app = web.Application()
     app.router.add_route("*", "/{tail:.*}", handler)
-    web.run_app(app, host="127.0.0.1", port=18762)
+    async def serve():
+        runner = web.AppRunner(app)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 18762).start()
+        # The browser creates Secure CHIPS on trustworthy loopback HTTP.
+        # curlPro checks the same cookies over this local TLS endpoint.
+        certs=Path(__file__).parent / "certs"
+        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certs / "localhost.crt", certs / "localhost.key")
+        await web.TCPSite(runner, "127.0.0.1", 18763, ssl_context=ctx).start()
+        try: await asyncio.Event().wait()
+        finally: await runner.cleanup()
+    asyncio.run(serve())

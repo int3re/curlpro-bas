@@ -1,5 +1,10 @@
 """Native controls shared between the session and individual network actions."""
 
+PARTITION = [
+    ("CookiePartitionMode", "Cookie partition context", "Контекст partitioned cookies", "", ["inherit", "auto", "same-site", "cross-site", "opaque"]),
+    ("CookiePartitionSite", "Partition top-level site", "Сайт раздела cookies"),
+    ("CookiePartitionOpaque", "Opaque context ID", "Идентификатор непрозрачного контекста"),
+]
 SESSION = [
     ("Transport", "HTTP and connections", "HTTP и соединения", [
         ("SessionProtocol", "Default protocol", "Протокол по умолчанию", "auto", ["auto", "http1", "h2", "h3"]),
@@ -34,6 +39,7 @@ SESSION = [
         ("RequestMode", "Request mode", "Режим запроса", "auto", ["auto", "navigate", "fetch"]),
         ("PageURL", "Initiating page URL", "URL страницы-источника"),
         ("TopLevel", "Top-level page URL", "URL верхней страницы"),
+        *PARTITION,
         ("Credentials", "Fetch credentials", "Режим credentials для fetch", "same-origin", ["same-origin", "include", "omit"]),
         ("DisableSameSite", "Disable SameSite rules", "Отключить правила SameSite", False),
         ("DisablePreflight", "Disable CORS preflight", "Отключить предварительный запрос CORS", False),
@@ -76,6 +82,7 @@ REQUEST = [
     ("RequestMode", "Request mode", "Режим запроса", "", ["auto", "navigate", "fetch"]),
     ("PageURL", "Initiating page URL", "URL страницы-источника"),
     ("TopLevel", "Top-level page URL", "URL верхней страницы"),
+    *PARTITION,
     ("Credentials", "Fetch credentials", "Режим credentials для fetch", "", ["same-origin", "include", "omit"]),
     ("Resource", "Resource type", "Тип ресурса", "", ["image", "script", "style", "font", "iframe", "video", "audio"]),
     ("CrossOrigin", "Resource crossorigin", "Режим crossorigin", "", ["anonymous", "use-credentials"]),

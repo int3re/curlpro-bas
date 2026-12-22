@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,25 @@ import (
 
 	cp "github.com/curlpro/curlpro"
 )
+
+func TestPanelCookiePartition(t *testing.T) {
+	v := &client{config: command{settingsFields: settingsFields{coreFields: coreFields{
+		CookiePartitionMode: "cross-site", CookiePartitionSite: "https://a.test"}}}}
+	for _, r := range []cp.Request{{}, {CookiePartition: &cp.CookiePartitionKey{OpaqueID: "private-context", HasCrossSiteAncestor: true}}} {
+		data := v.panelOptions(r)
+		var report map[string]any
+		if json.Unmarshal([]byte(strings.TrimPrefix(data, "Options: ")), &report) != nil {
+			t.Fatal("invalid panel metadata")
+		}
+		ctx, ok := report["configured_cookie_partition"].(map[string]any)
+		if !ok || ctx["has_cross_site_ancestor"] != true || strings.Contains(data, "private-context") {
+			t.Fatal("partition metadata lost or exposed ID")
+		}
+		if r.CookiePartition != nil && (ctx["source"] != "request" || ctx["opaque"] != true) {
+			t.Fatal("request context missing")
+		}
+	}
+}
 
 func TestPanelLocalRedirect(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -109,6 +109,20 @@ func (v *client) panelOptions(r cp.Request) string {
 		"request_mode": r.Mode, "resource": r.Resource, "cross_origin": r.CrossOrigin,
 		"tls_verify": !v.config.InsecureSkipVerify, "client_cert": v.config.ClientCert != "",
 	}
+	key, _ := v.config.coreFields.cookiePartition()
+	source := "session"
+	if r.CookiePartition != nil {
+		key, source = r.CookiePartition, "request"
+	}
+	if key != nil {
+		context := map[string]any{"source": source, "has_cross_site_ancestor": key.HasCrossSiteAncestor,
+			"opaque": key.OpaqueID != "", "automatic": key.OpaqueID == "" && key.TopLevelSite == ""}
+		if site, err := url.Parse(key.TopLevelSite); err == nil && site.Hostname() != "" {
+			context["top_level_site"] = site.Scheme + "://" + site.Hostname()
+		}
+		// Report the configured scope without exposing an opaque context ID.
+		options["configured_cookie_partition"] = context
+	}
 	for k, value := range map[string]*bool{
 		"cookies": r.Cookies, "session_headers": r.SessionHeaders, "default_headers": r.DefaultHeaders,
 		"follow_redirects": r.FollowRedirects, "decompress": r.Decompress, "preflight": r.Preflight,

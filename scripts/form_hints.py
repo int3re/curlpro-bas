@@ -2,6 +2,12 @@
 
 
 MORE = {
+    "frombrowser": [
+        ("Partitioned cookies keep the top-level site and cross-site ancestor flag.",
+         "Partitioned cookies сохраняют сайт раздела и признак предка с другого сайта."),
+        ("Opaque cookies are retained in separate contexts. Chromium does not export their original keys, so they cannot be selected automatically.",
+         "Cookies с непрозрачным ключом сохраняются отдельно. Chromium не раскрывает их исходный ключ, поэтому автоматическая отправка недоступна."),
+    ],
     "proxy": [
         ("Leave the address empty for a direct connection.", "Пустая строка восстанавливает прямое соединение."),
         ("SOCKS5A resolves hostnames on the proxy.", "При выборе SOCKS5A имена разрешаются на прокси-сервере."),
@@ -29,6 +35,11 @@ MORE = {
 
 
 TIPS = {
+    "CookiePartitionMode": ("inherit uses the session; auto infers the context from page/top-level URLs. cross-site also covers nested cross-site ancestors. A session context applies to fetch/resource requests; a top-level navigation uses its own site. Opaque contexts require an explicit ID.",
+        "inherit — настройки сессии, auto — контекст по URL страницы. cross-site учитывает вложенного предка с другого сайта. Контекст сессии применяется к fetch/ресурсам; навигация верхнего уровня берёт собственный сайт. Для opaque нужен явный идентификатор."),
+    "CookiePartitionSite": ("The scheme and site of the top-level page, for example https://example.com.", "Схема и сайт верхней страницы, например https://example.com."),
+    "CookiePartitionOpaque": ("Only use an ID belonging to the intended isolated context. Chromium does not export its original opaque key.",
+        "Укажите ID нужного изолированного контекста. Chromium не раскрывает исходный непрозрачный ключ при экспорте."),
     "AllCookies": ("Export all cookies of this BAS thread's browser. Disable only for the legacy project-preference mode.",
                    "Выгрузить cookies браузера текущего потока BAS. Снимите флажок только для старого режима одной настройки."),
     "CookieDomain": ("Leave empty for every domain. A non-empty filter is passed to BAS.",

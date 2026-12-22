@@ -26,6 +26,7 @@ type tuningFields struct {
 }
 
 type coreFields struct {
+	CookiePartitionMode, CookiePartitionSite, CookiePartitionOpaque string
 	tuningFields
 	Resume, Cookies                                                 *bool
 	DisableSameSite, DisablePreflight, TrustEnv, InsecureSkipVerify bool
@@ -153,6 +154,11 @@ func (c command) applyCore(o *cp.Options) error {
 		o.Cookies = *c.Cookies
 	}
 	o.TicketCache = c.TicketCache
+	partition, partitionErr := c.cookiePartition()
+	if partitionErr != nil {
+		return partitionErr
+	}
+	o.CookiePartition = partition
 	o.Mode, o.Page, o.TopLevel, o.Credentials = c.RequestMode, c.PageURL, c.TopLevel, c.Credentials
 	o.DisableSameSite, o.DisablePreflight = c.DisableSameSite, c.DisablePreflight
 	o.HeaderOrder = optionList(c.HeaderOrder)
@@ -218,6 +224,11 @@ func switchOverride(value string) (*bool, error) {
 }
 
 func (c command) requestOverrides(r *cp.Request) error {
+	partition, partitionErr := c.coreFields.cookiePartition()
+	if partitionErr != nil {
+		return partitionErr
+	}
+	r.CookiePartition = partition
 	if c.TotalTimeout < 0 || c.TotalTimeout > 3600 || c.IdleTimeout < 0 || c.IdleTimeout > 3600 ||
 		c.RedirectLimit < 0 || c.RedirectLimit > 100 {
 		return errors.New("invalid request timeout or redirect limit")
@@ -258,4 +269,27 @@ func (c command) requestOverrides(r *cp.Request) error {
 		return err
 	}
 	return nil
+}
+
+// Empty mode inherits the session. Auto explicitly restores automatic site
+// selection; explicit contexts retain the complete CHIPS key.
+func (c coreFields) cookiePartition() (*cp.CookiePartitionKey, error) {
+	switch c.CookiePartitionMode {
+	case "", "inherit":
+		return nil, nil
+	case "auto":
+		return &cp.CookiePartitionKey{}, nil
+	case "same-site", "cross-site":
+		if strings.TrimSpace(c.CookiePartitionSite) == "" {
+			return nil, errors.New("cookie partition needs a top-level site")
+		}
+		return &cp.CookiePartitionKey{TopLevelSite: c.CookiePartitionSite, HasCrossSiteAncestor: c.CookiePartitionMode == "cross-site"}, nil
+	case "opaque":
+		if strings.TrimSpace(c.CookiePartitionOpaque) == "" {
+			return nil, errors.New("opaque cookie partition needs a context ID")
+		}
+		return &cp.CookiePartitionKey{OpaqueID: c.CookiePartitionOpaque, HasCrossSiteAncestor: true}, nil
+	default:
+		return nil, errors.New("unknown cookie partition context")
+	}
 }

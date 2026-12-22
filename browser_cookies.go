@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,39 +29,49 @@ type browserCookie struct {
 	Secure, HTTPOnly          bool
 	SameSite                  string
 	PartitionKey              json.RawMessage
-	PartitionKeyOpaque        bool
+	PartitionKeyOpaque        *bool
 }
 
-func browserPartition(raw json.RawMessage, opaque bool) (string, error) {
-	if opaque {
-		return "", errors.New("opaque cookie partitions are not supported by this curlPro core")
+func browserPartition(raw json.RawMessage, opaque *bool) (*cp.CookiePartitionKey, error) {
+	// CDP emits this optional field only for a non-serializable key.
+	// false denotes a nonce-based partition with a non-opaque site;
+	// true denotes an opaque site. Absence, not false, means ordinary.
+	if opaque != nil && (*opaque || len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null"))) {
+		// CDP does not export the nonce or identity of an opaque partition.
+		// Give each record a fresh isolated identity; never merge unrelated
+		// contexts using only the presence/value of the flag. The full record can be saved
+		// and restored, but is not eligible for automatic request selection.
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return nil, errors.New("cannot allocate opaque cookie context")
+		}
+		return &cp.CookiePartitionKey{OpaqueID: "browser-" + hex.EncodeToString(id[:]), HasCrossSiteAncestor: true}, nil
 	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return "", nil
+		return nil, nil
 	}
 	var site string
+	cross := false
 	if json.Unmarshal(raw, &site) != nil {
 		var key struct {
 			TopLevelSite         string
 			HasCrossSiteAncestor bool
 		}
 		if json.Unmarshal(raw, &key) != nil || key.TopLevelSite == "" {
-			return "", errors.New("invalid cookie partition")
+			return nil, errors.New("invalid cookie partition")
 		}
-		if key.HasCrossSiteAncestor {
-			return "", errors.New("cross-site ancestor cookie partitions require core support")
-		}
+		cross = key.HasCrossSiteAncestor
 		site = key.TopLevelSite
 	}
 	if site == "" {
-		return "", nil
+		return nil, nil
 	}
 	u, err := url.Parse(site)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("invalid cookie partition site")
+		return nil, errors.New("invalid cookie partition site")
 	}
-	return site, nil
+	return &cp.CookiePartitionKey{TopLevelSite: site, HasCrossSiteAncestor: cross}, nil
 }
 
 func parseBrowserCookies(data string) ([]cp.Cookie, int, error) {
@@ -137,8 +149,13 @@ func parseBrowserCookies(data string) ([]cp.Cookie, int, error) {
 				continue
 			}
 		}
-		cookies = append(cookies, cp.Cookie{Name: b.Name, Value: b.Value, Domain: b.Domain, Path: b.Path,
-			Expires: expiry, Secure: b.Secure, HTTPOnly: b.HTTPOnly, HostOnly: hostOnly, SameSite: b.SameSite, Partition: partition})
+		c := cp.Cookie{Name: b.Name, Value: b.Value, Domain: b.Domain, Path: b.Path,
+			Expires: expiry, Secure: b.Secure, HTTPOnly: b.HTTPOnly, HostOnly: hostOnly, SameSite: b.SameSite, PartitionKey: partition}
+		var legacy string
+		if b.PartitionKeyOpaque == nil && partition != nil && json.Unmarshal(b.PartitionKey, &legacy) == nil {
+			c.Partition, c.PartitionKey = partition.TopLevelSite, nil
+		}
+		cookies = append(cookies, c)
 	}
 	return cookies, expired, nil
 }
@@ -164,5 +181,14 @@ func (v *client) importBrowserCookies(c command) (result, error) {
 	if err = v.session.SetCookies(cookies); err != nil {
 		return nil, errors.New("could not import browser cookies")
 	}
-	return result{"count": len(cookies), "expired": expired}, nil
+	partitioned, opaque := 0, 0
+	for _, c := range cookies {
+		if c.PartitionKey != nil || c.Partition != "" {
+			partitioned++
+			if c.PartitionKey != nil && c.PartitionKey.OpaqueID != "" {
+				opaque++
+			}
+		}
+	}
+	return result{"count": len(cookies), "expired": expired, "partitioned": partitioned, "opaque": opaque}, nil
 }

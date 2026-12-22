@@ -316,6 +316,28 @@ class ModuleTests(unittest.TestCase):
         self.run_op("frombrowser",allcookies=True,cookiemode="replace",page="[]")
         self.assertNotIn("cookie",self.headers())
 
+    def test_browser_partition_isolation(self):
+        common = dict(name="chip", domain="127.0.0.1", path="/", sameSite="None")
+        export = [
+            dict(common, value="same", partitionKey=dict(topLevelSite="http://127.0.0.1", hasCrossSiteAncestor=False)),
+            dict(common, value="cross", partitionKey=dict(topLevelSite="http://127.0.0.1", hasCrossSiteAncestor=True)),
+            dict(common, value="opaque-site", partitionKeyOpaque=True),
+            dict(common, value="nonce", partitionKeyOpaque=False),
+            dict(name="plain", value="kept", domain="127.0.0.1", path="/"),
+        ]
+        result = self.run_op("frombrowser", allcookies=True, page=json.dumps(export))
+        self.assertEqual((result["count"], result["partitioned"], result["opaque"]), (5, 4, 2))
+        for mode, value in [("same-site", "same"), ("cross-site", "cross")]:
+            cookies = self.headers(cookiepartitionmode=mode, cookiepartitionsite="http://127.0.0.1")["cookie"]
+            self.assertIn("chip=" + value, cookies)
+            self.assertIn("plain=kept", cookies)
+            self.assertNotIn("opaque-site", cookies)
+            self.assertNotIn("nonce", cookies)
+        self.assertEqual(self.run_op("savecookies", snapshot="parts")["count"], 5)
+        self.run_op("reset")
+        self.assertEqual(self.run_op("restorecookies", snapshot="parts")["count"], 5)
+        self.assertNotIn("nonce", self.headers()["cookie"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

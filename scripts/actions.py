@@ -221,7 +221,7 @@ def generate(folder, profiles, version, core, devices):
         if op == "settings":
             code.extend(handlers.configure())
         if op == "frombrowser":
-            code.append('<% if(inAllCookies) { %>log("CurlPro · cookies " + _cpResult.count + " · expired " + _cpResult.expired);<% } %>')
+            code.append('<% if(inAllCookies) { %>log("CurlPro · cookies " + _cpResult.count + " · expired " + _cpResult.expired + " · partitioned " + _cpResult.partitioned + " · opaque (isolated) " + _cpResult.opaque);<% } %>')
         if op in ("configure", "settings"):
             code.append('if (_cpResult.random) { log("CurlPro · " + _cpResult.profile + " · " + _cpResult.device); }')
         if op == "updates":

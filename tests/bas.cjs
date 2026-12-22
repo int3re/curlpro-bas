@@ -85,6 +85,8 @@ function action(suffix, args={}, check="true", reportName=suffix) {
 result("start","true");
 action("Version",{},'@VERSION === ' + JSON.stringify(manifest.major_version+"."+manifest.minor_version) + ' && @COUNT >= 416');
 action("Profiles",{},"@PROFILES.length === @COUNT");
+action("ClientId",{Index:"0"},"@CLIENT === 0","InitialClient");
+action("Reset",{},"true","InitialReset");
 action("ClientId",{Index:"1"},"@CLIENT === 1");
 action("Configure");
 action("Settings",{MaxRedirects:"4",ConnectTimeout:"5",Limit:"8"});
@@ -324,6 +326,22 @@ action("SaveCookies",{Snapshot:"browser",ParseAsJson:true},'@SAVED.count >= 12',
 action("Reset",{},"true","ResetImported");
 action("RestoreCookies",{Snapshot:"browser"},"true","RestoreImported");
 action("Get",{Url:base+"/cookie-proof",ContentAsJson:true},'@CONTENT.httpOnly && @CONTENT.empty && @CONTENT.root && !@CONTENT.scoped',"ImportedSnapshotWire");
+// Browser-created CHIPS with the same name/site but distinct ancestor bits.
+action("Settings",{InsecureSkipVerify:true},"true","PartitionSettings");
+for(const route of ["/chips-set?value=same","/chips-nested","/chips-opaque"]){
+  const u=base+route;
+  block('load('+JSON.stringify(u)+')!',{s:"load",v:1,d:[{id:"LoadUrl",type:"constr",class:"string",data:u}]});
+}
+action("LoadCookiesFromBrowser",{CookieMode:"replace"},'_cpResult.partitioned >= 3 && _cpResult.opaque >= 1',"PartitionImport");
+const chips={Url:"https://127.0.0.1:18763/chips-proof",ContentAsJson:true,CookiePartitionSite:"http://127.0.0.1"};
+action("Get",{...chips,CookiePartitionMode:"same-site"},'@CONTENT.same && !@CONTENT.cross && !@CONTENT.opaque',"PartitionSameSiteWire");
+action("Get",{...chips,CookiePartitionMode:"cross-site"},'!@CONTENT.same && @CONTENT.cross && !@CONTENT.opaque',"PartitionAncestorWire");
+action("Get",{...chips,CookiePartitionMode:"cross-site",CookiePartitionSite:"http://absent.invalid"},'!@CONTENT.same && !@CONTENT.cross && !@CONTENT.opaque',"PartitionOtherSiteAbsent");
+action("SaveCookies",{Snapshot:"chips"},'@SAVED.count >= 2',"PartitionSnapshot");
+action("Reset",{},"true","PartitionReset");
+action("Settings",{InsecureSkipVerify:true},"true","PartitionRestoreSettings");
+action("RestoreCookies",{Snapshot:"chips"},"true","PartitionRestore");
+action("Get",{...chips,CookiePartitionMode:"cross-site"},'!@CONTENT.same && @CONTENT.cross',"PartitionRestoredWire");
 // Record mode retains the client between runs. Clear the intentional unknown
 // job error only after checking that it did not erase the previous response.
 action("Reset", {}, "true", "FinalReset");
@@ -341,7 +359,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 335) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 362) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -363,6 +381,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 167 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 179 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

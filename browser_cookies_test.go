@@ -78,8 +78,7 @@ func TestBrowserCookieImport(t *testing.T) {
 		"{}", "null", "[{}]", "[] trailing",
 		`[{"name":"bad","value":"hidden
 ","domain":"example.test"}]`,
-		`[{"name":"x","domain":"example.test","partitionKeyOpaque":true}]`,
-		`[{"name":"x","domain":"example.test","partitionKey":{"topLevelSite":"https://example.test","hasCrossSiteAncestor":true}}]`,
+		`[{"name":"x","domain":"example.test","partitionKey":{"hasCrossSiteAncestor":true}}]`,
 	} {
 		_, err := v.importBrowserCookies(command{browserCookieFields: browserCookieFields{AllCookies: true, CookieMode: "replace"}, Page: bad})
 		if err == nil || strings.Contains(err.Error(), "hidden") || len(v.session.Cookies()) != 8 {
@@ -99,5 +98,59 @@ func TestBrowserCookieExpiryAndPartition(t *testing.T) {
 	}
 	if cs[0].Partition != "https://example.test" {
 		t.Fatal("string partition")
+	}
+}
+
+func TestCompleteBrowserPartitions(t *testing.T) {
+	if _, err := profiles(); err != nil {
+		t.Fatal(err)
+	}
+	v := new(client)
+	defer v.close()
+	if err := v.configure(command{Profile: defaultProfile}); err != nil {
+		t.Fatal(err)
+	}
+	data := `[
+	{"name":"same","value":"first","domain":"a.test","secure":true,"sameSite":"None","partitionKey":{"topLevelSite":"https://a.test","hasCrossSiteAncestor":false}},
+	{"name":"same","value":"nested","domain":"a.test","partitionKeyOpaque":false,"secure":true,"sameSite":"None","partitionKey":{"topLevelSite":"https://a.test","hasCrossSiteAncestor":true}},
+	{"name":"same","value":"opaque-one","domain":"a.test","secure":true,"sameSite":"None","partitionKeyOpaque":true},
+	{"name":"same","value":"opaque-two","domain":"a.test","secure":true,"sameSite":"None","partitionKeyOpaque":false},
+	{"name":"plain","value":"kept","domain":"a.test"}]`
+	out, err := v.importBrowserCookies(command{Page: data})
+	if err != nil || out["count"] != 5 || out["partitioned"] != 4 || out["opaque"] != 2 {
+		t.Fatalf("import: %v %v", out, err)
+	}
+	stored := v.session.Cookies()
+	if len(stored) != 5 {
+		t.Fatal("partition collision")
+	}
+	ids := map[string]bool{}
+	for _, c := range stored {
+		if c.PartitionKey == nil || c.PartitionKey.OpaqueID == "" {
+			continue
+		}
+		if ids[c.PartitionKey.OpaqueID] {
+			t.Fatal("opaque contexts merged")
+		}
+		ids[c.PartitionKey.OpaqueID] = true
+	}
+	if len(ids) != 2 {
+		t.Fatal("opaque keys missing")
+	}
+	_, err = v.cookies(command{Op: "savecookies", Snapshot: "partition"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.session.ClearCookies()
+	_, err = v.cookies(command{Op: "restorecookies", Snapshot: "partition"})
+	if err != nil || len(v.session.Cookies()) != 5 {
+		t.Fatal("snapshot lost partitions", err)
+	}
+	for _, mode := range []string{"same-site", "cross-site", "opaque", "auto"} {
+		c := coreFields{CookiePartitionMode: mode, CookiePartitionSite: "https://a.test", CookiePartitionOpaque: "owned-context"}
+		k, err := c.cookiePartition()
+		if err != nil || k == nil {
+			t.Fatalf("context %s: %v", mode, err)
+		}
 	}
 }

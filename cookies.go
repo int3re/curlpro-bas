@@ -85,7 +85,7 @@ func (v *client) preference(c command) (result, error) {
 		return result{}, err
 	}
 	for _, pref := range v.session.Cookies() {
-		if pref.Name != c.Name || !strings.EqualFold(pref.Domain, u.Hostname()) || !pref.HostOnly || pref.HTTPOnly || pref.Partition != "" ||
+		if pref.Name != c.Name || !strings.EqualFold(pref.Domain, u.Hostname()) || !pref.HostOnly || pref.HTTPOnly || pref.Partition != "" || pref.PartitionKey != nil ||
 			pref.Path != "/" || (!secure && pref.Secure) || (pref.Expires != 0 && pref.Expires <= time.Now().Unix()) {
 			continue
 		}
