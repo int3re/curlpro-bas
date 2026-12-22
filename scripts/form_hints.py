@@ -29,6 +29,13 @@ MORE = {
 
 
 TIPS = {
+    "AllCookies": ("Export all cookies of this BAS thread's browser. Disable only for the legacy project-preference mode.",
+                   "Выгрузить cookies браузера текущего потока BAS. Снимите флажок только для старого режима одной настройки."),
+    "CookieDomain": ("Leave empty for every domain. A non-empty filter is passed to BAS.",
+                     "Оставьте пустым для всех доменов. Непустой фильтр передаётся BAS."),
+    "CookieMode": ("merge updates matching cookies and keeps other client cookies. replace replaces the whole jar, including with an empty export.",
+                   "merge обновляет совпадающие cookies и оставляет остальные. replace заменяет всё хранилище клиента, включая пустую выгрузку."),
+
     "Http3": ("Select HTTP/3 for this request. Leave both HTTP version boxes clear to use the protocol setting.",
               "Выбирает HTTP/3 для этого запроса. Снимите оба флажка версии HTTP, чтобы использовать настройку протокола."),
     "Http1": ("Select HTTP/1.1 for this request. HTTP/3 will be switched off.",

@@ -78,7 +78,7 @@ def generate(folder, profiles, version, core, devices):
                 args.append(var + ":" + var)
                 if op == "content" and key == "ParseJson":
                     payload.append("contentasjson:<%= inParseJson %>")
-                if key in CORE_CHECKS or key in ("DefaultHeaders", "UseChromeHints", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
+                if key in CORE_CHECKS or key in ("AllCookies", "DefaultHeaders", "UseChromeHints", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
                            "ContentNotEmpty", "ContentAsJson", "GetAllRedirectHeaders", "DelayPow", "LogRetryErrors",
                            "NotContainsCode", "NotContainsBodyText", "NotContainsHeadersText", "AsyncMode", "WaitAsync",
                            "UseKeepAlive", "DebugMode", "DebugModeInput", "DebugModeResult", "DebugToLog",
@@ -128,9 +128,12 @@ def generate(folder, profiles, version, core, devices):
                 read = 'inCacheEnabled ? ' + read + ' : {original:""}'
             if key in ("Device", "Devices"):
                 read = '$("#UsePreset").is(":checked") && inProfile.updated === \'"random"\' ? {original:""} : ' + read
+            if op == "frombrowser":
+                enabled = "!inAllCookies" if key in ("Origin", "Name") else "inAllCookies"
+                read = '(' + enabled + ') ? ' + read + ' : {original:""}'
             select.append(f'var {var} = {read};')
             if key in ("Method", "Timeout", "Redirects") or (key == "Name" and op != "setheader") or (key == "Url" and op != "request"):
-                required = "!inWaitAsync && " if op == "request" else ""
+                required = "!inWaitAsync && " if op == "request" else ("!inAllCookies && " if op == "frombrowser" else "")
                 select.append('if(' + required + '!' + var + '.original.length){Invalid(' +
                               label("Required field", "Обязательное поле") + ' + " ' + key + '");return;}')
             if key in handlers.CALLBACKS or key == "Code":
@@ -208,14 +211,17 @@ def generate(folder, profiles, version, core, devices):
                 }
                 return '{}';
             })"""
-            code.insert(0, "page().script(" + js(read_pref) +
-                        " + '(' + JSON.stringify(String(<%= inName %>)) + ',' + JSON.stringify(String(<%= inOrigin %>)) + ')')!")
+            code.insert(0, '<% if (inAllCookies) { %>\n/*Browser*/\nsave_cookies(String(<%= inCookieDomain %>))!\n<% } else { %>\n' +
+                        "page().script(" + js(read_pref) +
+                        " + '(' + JSON.stringify(String(<%= inName %>)) + ',' + JSON.stringify(String(<%= inOrigin %>)) + ')')!\n<% } %>")
         if op not in ("request", "wsrecv", "wssend", "wsopen"):
             code.append('if (!_cpResult.ok) { fail(_cpResult.error); }')
         if op == "request":
             code = handlers.before() + code + handlers.after()
         if op == "settings":
             code.extend(handlers.configure())
+        if op == "frombrowser":
+            code.append('<% if(inAllCookies) { %>log("CurlPro · cookies " + _cpResult.count + " · expired " + _cpResult.expired);<% } %>')
         if op in ("configure", "settings"):
             code.append('if (_cpResult.random) { log("CurlPro · " + _cpResult.profile + " · " + _cpResult.device); }')
         if op == "updates":
@@ -446,14 +452,19 @@ def generate(folder, profiles, version, core, devices):
            "Replace or merge the current client's cookies with a named snapshot.",
            "Заменяет или дополняет cookies текущего клиента из сохранённого снимка.",
            [slot, ("Mode", "Restore mode", "Режим загрузки", "replace", ["replace", "merge"])])
-    for name, op, en, ru in [
-        ("LoadCookiesFromBrowser", "frombrowser", "Read browser preference", "Загрузить cookie настройки из браузера"),
-        ("RestoreBrowserCookies", "tobrowser", "Write browser preference", "Передать cookie настройки в браузер")]:
-        action(name, en, ru, op,
-               "Exchange one curlpro_pref_ preference with the current page. Use its HTTPS origin without a trailing slash.",
-               "Передаёт одну настройку curlpro_pref_ текущей страницы. Укажите адрес HTTPS без пути и завершающего слеша.",
-               [("Origin", "Page origin", "Источник страницы", "https://example.com", []),
-                ("Name", "Preference cookie", "Имя cookie настройки", "curlpro_pref_theme", [])])
+    action("LoadCookiesFromBrowser", "Load cookies from browser", "Загрузить cookies из браузера", "frombrowser",
+           "Copy the current BAS browser cookies into the selected HTTP client, including HttpOnly and session cookies.",
+           "Переносит cookies браузера текущего потока BAS в выбранный HTTP-клиент, включая HttpOnly и сессионные cookies.",
+           [("AllCookies", "All browser cookies", "Все cookies браузера", "true", []),
+            ("CookieDomain", "Domain filter (empty for all)", "Фильтр доменов (пусто для всех)", "", []),
+            ("CookieMode", "Import mode", "Режим переноса", "merge", ["merge", "replace"]),
+            ("Origin", "Page origin (legacy)", "Источник страницы (старый режим)", "https://example.com", []),
+            ("Name", "Preference cookie (legacy)", "Cookie настройки (старый режим)", "curlpro_pref_theme", [])])
+    action("RestoreBrowserCookies", "Write browser preference", "Передать cookie настройки в браузер", "tobrowser",
+           "Exchange one curlpro_pref_ preference with the current page. Use its HTTPS origin without a trailing slash.",
+           "Передаёт одну настройку curlpro_pref_ текущей страницы. Укажите адрес HTTPS без пути и завершающего слеша.",
+           [("Origin", "Page origin", "Источник страницы", "https://example.com", []),
+            ("Name", "Preference cookie", "Имя cookie настройки", "curlpro_pref_theme", [])])
     timeout = ("Timeout", "Timeout in seconds (1–3600)", "Тайм-аут в секундах (1–3600)", "30", [])
     ws_result = [("WsOk", "Operation successful", "Успешное выполнение", "_cpResult.ok"),
                  ("Error", "Error message", "Текст ошибки", '_cpResult.error || ""')]

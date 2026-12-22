@@ -129,12 +129,12 @@ action("Crypt",{Action:"sha256",Body:"abc"},'@RESULT === "ba7816bf8f01cfea414140
 action("Examples",{},'@DOCS.indexOf("curlpro-bas") > 0');
 action("CheckUpdates",{},'@LATEST.indexOf("v") === 0 && !@AVAILABLE');
 block('load("'+base+'/page")!',{s:"load",v:1,uw:"1",d:[{id:"LoadUrl",type:"constr",class:"string",data:base+"/page"}]});
-action("LoadCookiesFromBrowser",{Origin:base});
+action("LoadCookiesFromBrowser",{Origin:base,AllCookies:false});
 action("Get",{Url:base+"/check"},'@CONTENT === "blue"');
 action("Get",{Url:base+"/set"},'@CONTENT === "set"');
 action("RestoreBrowserCookies",{Origin:base});
 action("Reset");
-action("LoadCookiesFromBrowser",{Origin:base});
+action("LoadCookiesFromBrowser",{Origin:base,AllCookies:false});
 action("Get",{Url:base+"/check"},'@CONTENT === "green"');
 
 // Keep the original action IDs stable. These cases exercise 1.2 against the
@@ -299,6 +299,31 @@ action("Settings",{Profile:"random"},'@PROFILES.indexOf(@SELECTEDPROFILE) >= 0',
 action("Get",{Url:base+"/hello?sample=1"},'@STATUS === 201',"RandomSessionFirst");
 action("Get",{Url:base+"/hello?sample=2"},'@STATUS === 201',"RandomSessionSecond");
 action("Settings",{Profile:"chrome-158-windows"},'@SELECTEDPROFILE === "chrome-158-windows"',"ManualAfterRandom");
+// Bulk import uses the real browser of this isolated BAS test project.
+action("Settings",{},"true","BrowserImportSettings");
+action("Get",{Url:base+"/cookie-client"},"@STATUS === 200","ClientCookie");
+action("SetHeader",{Name:"X-Test",Value:"retained"},"true","ImportKeepHeaders");
+for(const host of ["127.0.0.1","localhost"]){
+  const u="http://"+host+":18762/cookie-setup";
+  block('load('+JSON.stringify(u)+')!',{s:"load",v:1,d:[{id:"LoadUrl",type:"constr",class:"string",data:u}]});
+}
+action("LoadCookiesFromBrowser",{},"true","ImportBrowserAll");
+const cookieProof='@CONTENT.httpOnly && @CONTENT.empty && @CONTENT.persistent && @CONTENT.visible && @CONTENT.root && @CONTENT.secureAbsent && @CONTENT.header';
+action("Get",{Url:base+"/cookie-proof",ContentAsJson:true},cookieProof+' && @CONTENT.clientOnly && !@CONTENT.scoped',"ImportedWire");
+action("Get",{Url:base+"/cookie-scope/proof",ContentAsJson:true},cookieProof+' && @CONTENT.scoped',"ImportedPaths");
+action("Get",{Url:"http://localhost:18762/cookie-proof",ContentAsJson:true},cookieProof+' && !@CONTENT.clientOnly',"ImportedOtherDomain");
+action("LoadCookiesFromBrowser",{CookieDomain:"127.0.0.1",CookieMode:"replace"},"true","ImportReplaceFiltered");
+action("Get",{Url:base+"/cookie-proof",ContentAsJson:true},cookieProof+' && !@CONTENT.clientOnly',"ReplaceWire");
+action("Get",{Url:"http://localhost:18762/cookie-proof",ContentAsJson:true},'!@CONTENT.httpOnly && !@CONTENT.visible && @CONTENT.header',"FilteredDomainAbsent");
+action("LoadCookiesFromBrowser",{CookieDomain:"absent.invalid"},"true","ImportEmptyMerge");
+action("Get",{Url:base+"/cookie-proof",ContentAsJson:true},cookieProof,"EmptyMergeRetains");
+action("LoadCookiesFromBrowser",{CookieDomain:"absent.invalid",CookieMode:"replace"},"true","ImportEmptyReplace");
+action("Get",{Url:base+"/cookie-proof",ContentAsJson:true},'!@CONTENT.httpOnly && !@CONTENT.visible && @CONTENT.header',"EmptyReplaceClears");
+action("LoadCookiesFromBrowser",{},"true","ReimportAll");
+action("SaveCookies",{Snapshot:"browser",ParseAsJson:true},'@SAVED.count >= 12',"ImportSnapshot");
+action("Reset",{},"true","ResetImported");
+action("RestoreCookies",{Snapshot:"browser"},"true","RestoreImported");
+action("Get",{Url:base+"/cookie-proof",ContentAsJson:true},'@CONTENT.httpOnly && @CONTENT.empty && @CONTENT.root && !@CONTENT.scoped',"ImportedSnapshotWire");
 // Record mode retains the client between runs. Clear the intentional unknown
 // job error only after checking that it did not erase the previous response.
 action("Reset", {}, "true", "FinalReset");
@@ -316,7 +341,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 295) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 335) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -338,6 +363,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 148 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 167 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

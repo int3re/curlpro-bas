@@ -36,6 +36,7 @@ var profiles = sync.OnceValues(func() ([]string, error) {
 })
 
 type command struct {
+	browserCookieFields
 	randomProfile         bool
 	Panel                 bool
 	panelClient, panelJob int

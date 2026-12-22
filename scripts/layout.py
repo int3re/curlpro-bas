@@ -20,7 +20,7 @@ INLINE = set("""
     UsePreset CustomPresetEnabled DebugModeInput DebugModeResult
 """.split())
 CHECKS = set(REQUEST_OUTPUTS.values()) | INLINE | options.CHECKS | set("""
-    SaveOutputs LogOnly
+    SaveOutputs LogOnly AllCookies
     ParseJson ParseAsJson CheckMatch GetAllRedirectHeaders DelayPow AsyncMode WaitAsync
     ExecuteCallback DefaultHeaders UseChromeHints DebugMode DebugOnlyErrors DebugIgnoreConnectionErrors
     DebugToLog UseKeepAlive SetClientIndex WsSendFailOnError
@@ -262,6 +262,13 @@ def arrange(name, op, fields, label, build):
         place("Profile CustomPreset")
     if op == "content":
         place("ParseJson Content Charset")
+    if op == "frombrowser":
+        place("AllCookies")
+        rows.append('<div data-visible-if-checked="AllCookies" class="clearfix">')
+        place("CookieDomain CookieMode")
+        rows.append('</div><div data-visible-if-unchecked="AllCookies" class="clearfix">')
+        place("Origin Name")
+        rows.append('</div>')
     if op == "wsrecv":
         place("Timeout WsOk Binary Frame")
     if op == "getheader":
@@ -342,7 +349,7 @@ def arrange(name, op, fields, label, build):
 
 def preferences(name, fields, label):
     """Provide safe per-action defaults. Persist control values only from explicit lists."""
-    checks = sorted(CHECKS.intersection(fields) - {"InsecureSkipVerify", "LogOnly", "TrustEnv",
+    checks = sorted(CHECKS.intersection(fields) - {"InsecureSkipVerify", "LogOnly", "TrustEnv", "AllCookies",
                                                    "DisableSameSite", "DisablePreflight"})
     numbers = {key: limit for key, limit in NUMBERS.items() if key in fields}
     if name == "WebsocketRecv":
@@ -351,7 +358,7 @@ def preferences(name, fields, label):
     choices = {"BodyMode", "Protocol", "Encoding", "Charset", "InputEncoding", "OutputEncoding",
                "KeyEncoding", "ProxyType", "Method", "ContentType", "Mode", "IPVersion", "Profile",
                "Action", "Redirects", "HashAlgorithm", "SignatureEncoding", "KeyFormat",
-               "UUIDNamespace", "SaltEncoding", "InfoEncoding"}
+               "UUIDNamespace", "SaltEncoding", "InfoEncoding", "CookieMode"}
     allowed = sorted((choices | options.CHOICES).intersection(fields) - {"PostQuantum"})
     editors = [key for key, widget in fields.items() if "use_textarea:true" in widget]
     if not (checks or numbers or variables or allowed or editors):

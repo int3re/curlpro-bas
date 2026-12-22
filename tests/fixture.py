@@ -20,6 +20,32 @@ async def handler(request):
             elif message.type == web.WSMsgType.BINARY:
                 await ws.send_bytes(message.data)
         return ws
+    if request.path == "/cookie-setup":
+        response=web.Response(content_type="text/html",text="<p>CurlPro browser cookie test</p>")
+        response.set_cookie("session_id","test-session",httponly=True,path="/")
+        response.set_cookie("visible","test-visible",path="/")
+        response.set_cookie("empty","",path="/")
+        response.set_cookie("persistent","test-permanent",max_age=3600,path="/")
+        response.set_cookie("same","root",path="/")
+        response.headers.add("Set-Cookie","same=nested; Path=/cookie-scope")
+        response.set_cookie("tls_cookie","tls-only",secure=True,path="/")
+        return response
+    if request.path == "/cookie-client":
+        response=web.Response(text="set")
+        response.set_cookie("client_only","kept",path="/")
+        return response
+    if request.path in ("/cookie-proof","/cookie-scope/proof"):
+        raw=request.headers.get("Cookie","")
+        # Only report predicates. Test-session values stay inside the fixture.
+        return web.json_response({
+            "httpOnly":"session_id=test-session" in raw,
+            "visible":"visible=test-visible" in raw,
+            "empty":"empty=" in raw,
+            "persistent":"persistent=test-permanent" in raw,
+            "root":"same=root" in raw,"scoped":"same=nested" in raw,
+            "secureAbsent":"tls_cookie=" not in raw,
+            "clientOnly":"client_only=kept" in raw,
+            "header":request.headers.get("X-Test")=="retained"})
     if request.path == "/page":
         return web.Response(content_type="text/html", text="""<!doctype html>
         <title>curlPro local test</title><script>document.cookie="curlpro_pref_theme=blue; Path=/; SameSite=Strict"</script>

@@ -300,6 +300,22 @@ class ModuleTests(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 2)
         self.assertEqual(self.get("/")["status"], 200)
 
+    def test_browser_cookie_import(self):
+        export = [
+            dict(name="session_id",value="test-only",domain="127.0.0.1",path="/",httpOnly=True,session=True,expires=-1),
+            dict(name="empty",value="",domain="127.0.0.1",path="/",session=True),
+            dict(name="scoped",value="nested",domain="127.0.0.1",path="/nested")
+        ]
+        result = self.run_op("frombrowser",allcookies=True,page=json.dumps(dict(cookies=export)))
+        self.assertEqual(result["count"],3)
+        self.assertNotIn("test-only",json.dumps(result))
+        cookies = self.headers()["cookie"]
+        self.assertIn("session_id=test-only",cookies)
+        self.assertIn("empty=",cookies)
+        self.assertNotIn("scoped",cookies)
+        self.run_op("frombrowser",allcookies=True,cookiemode="replace",page="[]")
+        self.assertNotIn("cookie",self.headers())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

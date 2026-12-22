@@ -145,6 +145,8 @@ for (const action of manifest.actions) {
     }})},
     Invalid: msg => assert.fail(msg),
     GetInputConstructorValue: id => {
+      if (values.AllCookies)
+        assert(!(values.AllCookies.checked ? ["Origin","Name"] : ["CookieDomain","CookieMode"]).includes(id));
       if (inputs.Profile === "random") assert(!["Device", "Devices"].includes(id));
       if (values.WaitAsync?.checked) {
         assert(!["Method", "Url", "Body", "Headers", "FormFields", "FormBuilder", "FilePath", "LocalAddress", "CacheMode"].includes(id),
@@ -219,9 +221,15 @@ for (const action of manifest.actions) {
       if (values.Body) assert.equal(input.body, inputs.Body);
     }
     if (input.op === "frombrowser") {
-      const pref = JSON.parse(input.page);
-      assert.equal(pref.value, "blue");
-      assert.equal(pref.name, inputs.Name);
+      if (values.AllCookies.checked) {
+        assert.equal(input.allcookies,true);
+        assert.equal(input.cookiemode,"merge");
+        assert.equal(JSON.parse(input.page).cookies[0].httpOnly,true);
+      } else {
+        const pref = JSON.parse(input.page);
+        assert.equal(pref.value, "blue");
+        assert.equal(pref.name, inputs.Name);
+      }
     }
     return JSON.stringify({ok:true, origin:"https://example.com",preference:"curlpro_pref_theme=green; Path=/"});
   };
@@ -233,6 +241,10 @@ for (const action of manifest.actions) {
     _result_function: () => undefined,
     log: () => {},
     page: () => ({script: code => { pageResult = vm.runInNewContext(code, page); }}),
+    save_cookies: domain => {
+      assert.equal(domain,"");
+      pageResult=JSON.stringify({cookies:[{name:"session_id",value:"test-only",domain:"localhost",httpOnly:true}]});
+    },
     native_async: invoke(true), native: invoke(false),
     _result: () => pageResult || '{"ok":true,"body":"Тест","status":201}',
     fail: msg => assert.fail(msg),
@@ -240,6 +252,16 @@ for (const action of manifest.actions) {
   // BAS adds ! to suspend an async call. The test callback replies synchronously.
   const source = script.replace(/\)!\s*\n/g, ");\n");
   vm.runInNewContext(source, runtime);
+  if (values.AllCookies) {
+    assert(values.AllCookies.checked);
+    assert.match(source,/save_cookies\(/);
+    assert.doesNotMatch(source,/document.cookie/);
+    values.AllCookies.checked=false;
+    vm.runInNewContext(select,editor);
+    assert.doesNotMatch(script,/save_cookies\(/);
+    vm.runInNewContext(script.replace(/\)!\s*\n/g,");\n"),runtime);
+    values.AllCookies.checked=true;
+  }
   if (values.Profile) {
     inputs.Profile = "random";
     vm.runInNewContext(select, editor);

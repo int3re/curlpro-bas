@@ -18,6 +18,9 @@ var prefName = regexp.MustCompile(`^curlpro_pref_[a-zA-Z0-9_]{1,64}$`)
 
 func (v *client) cookies(c command) (result, error) {
 	if c.Op == "frombrowser" || c.Op == "tobrowser" {
+		if c.Op == "frombrowser" && c.AllCookies {
+			return v.importBrowserCookies(c)
+		}
 		return v.preference(c)
 	}
 	if !slotName.MatchString(c.Snapshot) {
@@ -53,8 +56,8 @@ func (v *client) cookies(c command) (result, error) {
 	return result{"snapshot": c.Snapshot, "count": len(data)}, nil
 }
 
-// Only a named project preference on the active page's own origin is exchanged.
-// Neither a browser cookie jar nor an authentication cookie is a bridge input.
+// Compatibility for projects saved before bulk import, and for writing a
+// single project preference back to the browser.
 func (v *client) preference(c command) (result, error) {
 	if !prefName.MatchString(c.Name) {
 		return nil, errors.New("expected curlpro_pref_ followed by a preference name")
