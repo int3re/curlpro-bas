@@ -85,7 +85,9 @@ func saveResponse(path string, data []byte) error {
 // body read, Do would discard the change log. Retain the stream in that case.
 // Every attempt gets a separate Request so it starts with a fresh change log.
 func (v *client) attempt(r cp.Request, maxBytes int) (*cp.Response, error) {
-	if !r.TrackCookies && maxBytes == 0 {
+	// Preserve received headers even when reading the body fails. Do() has
+	// no response to report on that path; the streaming API retains it.
+	if !r.TrackCookies && maxBytes == 0 && !r.CaptureRequestHeaders {
 		return v.session.Do(&r)
 	}
 	st, err := v.session.DoStream(&r)
@@ -95,7 +97,7 @@ func (v *client) attempt(r cp.Request, maxBytes int) (*cp.Response, error) {
 	defer st.Close()
 	headersAt := time.Now()
 	resp := &cp.Response{Status: st.Status, URL: st.URL, Headers: st.Headers, Proto: st.Proto, CookieChanges: st.CookieChanges,
-		RawHeaders: st.RawHeaders, History: st.History, Preflights: st.Preflights, Cache: st.Cache, Interim: st.Interim, Conn: st.Conn}
+		RawHeaders: st.RawHeaders, RequestHeaders: st.RequestHeaders, History: st.History, Preflights: st.Preflights, Cache: st.Cache, Interim: st.Interim, Conn: st.Conn}
 	limit := int64(v.config.Limit) << 20
 	if maxBytes > 0 {
 		limit = min(limit, int64(maxBytes))
@@ -166,14 +168,11 @@ func (v *client) doRequest(r cp.Request, c command, log *[]string) (result, erro
 		if err := r.Ctx.Err(); err != nil {
 			return nil, err
 		}
-		var preview string
-		if c.Panel {
-			preview = v.previewRequest(&r)
-		}
+		r.CaptureRequestHeaders = c.Panel
 		start := time.Now()
 		response, err := v.attempt(r, c.ContentLengthLimit)
 		if c.Panel {
-			v.reportAttempt(c, r, preview, response, err, attempt, time.Since(start), studioReport)
+			v.reportAttempt(c, r, response, err, attempt, time.Since(start), studioReport)
 		}
 		var out result
 		var reason string

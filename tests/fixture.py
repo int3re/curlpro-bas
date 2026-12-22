@@ -9,6 +9,17 @@ from aiohttp import web
 
 
 async def handler(request):
+    if request.path == "/sniffer-redirect":
+        return web.Response(status=303, headers=[("Location", "/sniffer-result?token=local-test"),
+            ("Set-Cookie", "sniffer_session=local-session; Path=/; HttpOnly"),
+            ("Set-Cookie", "sniffer_empty=; Path=/; SameSite=Lax")])
+    if request.path == "/sniffer-result":
+        return web.json_response({"cookie": request.headers.get("Cookie", ""),
+            "authorization": request.headers.get("Authorization", ""),
+            "key": request.headers.get("X-API-Key", "")}, headers=[
+            ("Set-Cookie", "same=root; Path=/; HttpOnly"),
+            ("Set-Cookie", "same=nested; Path=/api; SameSite=None; Secure; Partitioned"),
+            ("X-Repeat", "one"), ("X-Repeat", "two")])
     if request.path == "/chips-opaque":
         return web.Response(content_type="text/html",text='<iframe credentialless src="http://127.0.0.1:18762/chips-set?value=opaque"></iframe>')
     if request.path == "/chips-top":

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -54,12 +55,8 @@ func panelURL(raw string) string {
 }
 
 func panelField(name, value string) string {
-	if privateName.MatchString(name) {
-		value = "[redacted]"
-	}
-	if strings.EqualFold(name, "Location") || strings.EqualFold(name, "Referer") || strings.EqualFold(name, ":path") {
-		value = panelURL(value)
-	}
+	// This is the user's local HTTP inspector, not the debug log. Preserve
+	// every value and every repeated field, including Cookie / Set-Cookie.
 	return name + ": " + value + "\n"
 }
 
@@ -85,9 +82,6 @@ func panelBody(body []byte) []byte {
 	}
 	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
 		return []byte("[binary body]")
-	}
-	if privateName.Match(body) {
-		return []byte("[sensitive body omitted]")
 	}
 	return body
 }
@@ -141,18 +135,31 @@ func (v *client) panelOptions(r cp.Request) string {
 	return "Options: " + string(data) + "\n"
 }
 
-func (v *client) previewRequest(r *cp.Request) string {
-	var lines strings.Builder
-	_, pairs, err := v.session.PreviewHeaders(r)
-	if err == nil {
-		for _, p := range pairs {
-			lines.WriteString(panelField(p.Name, p.Value))
+func panelSent(method, address, proto string, fields [][2]string, info string) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "%s %s %s\n", method, address, proto)
+	text.WriteString(panelHeaders(fields, nil))
+	if len(fields) == 0 {
+		text.WriteString("[No outgoing header block recorded; cached or not sent]\n")
+	}
+	var cookies []string
+	for _, field := range fields {
+		if strings.EqualFold(field[0], "Cookie") {
+			for _, pair := range strings.Split(field[1], ";") {
+				if pair = strings.TrimSpace(pair); pair != "" {
+					cookies = append(cookies, pair)
+				}
+			}
 		}
 	}
-	return lines.String()
+	if len(cookies) > 0 {
+		fmt.Fprintf(&text, "\n--- Cookies (%d) ---\n%s\n", len(cookies), strings.Join(cookies, "\n"))
+	}
+	text.WriteString("\n--- CurlPro ---\n" + info)
+	return text.String()
 }
 
-func (v *client) reportAttempt(c command, r cp.Request, preview string, response *cp.Response, failure error, attempt int, elapsed time.Duration, send func(panelRow)) {
+func (v *client) reportAttempt(c command, r cp.Request, response *cp.Response, failure error, attempt int, elapsed time.Duration, send func(panelRow)) {
 	info := fmt.Sprintf("CurlPro %s · client %d · profile %s · attempt %d/%d", cp.Version, c.panelClient, v.config.Profile, attempt, max(c.Attempts, 1))
 	if v.config.Device != "" {
 		info += " · device " + v.config.Device
@@ -162,14 +169,20 @@ func (v *client) reportAttempt(c command, r cp.Request, preview string, response
 	}
 	info += "\n" + v.panelOptions(r)
 	method, body := r.Method, r.Body
-	makeRow := func(address string, status int) panelRow {
-		return panelRow{Method: method, URL: panelURL(address), Status: status,
-			SentHeaders: info + method + " " + panelURL(address) + "\n" + preview,
+	makeRow := func(address string, status int, proto string, fields [][2]string) panelRow {
+		return panelRow{Method: method, URL: address, Status: status,
+			SentHeaders: panelSent(method, address, proto, fields, info),
 			SentData:    panelBody(body), SentBytes: len(body)}
 	}
 	if response == nil {
-		row := makeRow(r.URL, 0)
+		row := makeRow(r.URL, 0, "", nil)
 		row.ReceivedHeaders = fmt.Sprintf("CurlPro · %s · %v", cp.Code(failure), elapsed.Round(time.Microsecond))
+		var cors *cp.CORSError
+		if errors.As(failure, &cors) {
+			row.Method, row.Status = "OPTIONS", cors.Status
+			row.SentHeaders = panelSent("OPTIONS", cors.URL, "", nil, info)
+			row.ReceivedHeaders = fmt.Sprintf("HTTP %d\n", cors.Status) + panelHeaders(nil, cors.Headers) + "\n--- CORS preflight refused ---\n"
+		}
 		send(row)
 		return
 	}
@@ -181,24 +194,22 @@ func (v *client) reportAttempt(c command, r cp.Request, preview string, response
 		p := pre[0]
 		pre = pre[1:]
 		if !p.Cached {
-			send(panelRow{Method: "OPTIONS", URL: panelURL(p.URL), Status: p.Status, SentHeaders: info + "\nCORS preflight",
-				ReceivedHeaders: panelHeaders(nil, p.Headers)})
+			send(panelRow{Method: "OPTIONS", URL: p.URL, Status: p.Status,
+				SentHeaders:     panelSent("OPTIONS", p.URL, p.Proto, p.RequestHeaders, info+"CORS preflight\n"),
+				ReceivedHeaders: fmt.Sprintf("%s %d\n", p.Proto, p.Status) + panelHeaders(p.RawHeaders, p.Headers)})
 		}
 	}
 	for i, hop := range response.History {
 		preflight(hop.URL)
-		row := makeRow(hop.URL, hop.Status)
-		row.ReceivedHeaders = fmt.Sprintf("Redirect %d · HTTP %d\n", i+1, hop.Status) + panelHeaders(nil, hop.Headers)
+		row := makeRow(hop.URL, hop.Status, hop.Proto, hop.RequestHeaders)
+		row.ReceivedHeaders = fmt.Sprintf("%s %d\n", hop.Proto, hop.Status) + panelHeaders(hop.RawHeaders, hop.Headers) + fmt.Sprintf("\n--- Redirect %d ---\n", i+1)
 		send(row)
-		// The core only exposes the response headers of intermediate hops.
-		// Never repeat the original request headers on another origin.
-		preview = "Redirect · request headers not recorded\n"
 		if hop.Status == 303 && method != "HEAD" || (hop.Status == 301 || hop.Status == 302) && method == "POST" {
 			method, body = "GET", nil
 		}
 	}
 	preflight(response.URL)
-	row := makeRow(response.URL, response.Status)
+	row := makeRow(response.URL, response.Status, response.Proto, response.RequestHeaders)
 	row.ReceivedBytes = len(response.Body)
 	row.ReceivedData = panelBody(response.Body)
 	for name, values := range response.Headers {
@@ -208,7 +219,15 @@ func (v *client) reportAttempt(c command, r cp.Request, preview string, response
 		}
 	}
 	var headers strings.Builder
-	fmt.Fprintf(&headers, "%s %d · %v\n", response.Proto, response.Status, elapsed.Round(time.Microsecond))
+	fmt.Fprintf(&headers, "%s %d\n", response.Proto, response.Status)
+	headers.WriteString(panelHeaders(response.RawHeaders, response.Headers))
+	if len(response.Trailers) > 0 {
+		headers.WriteString("\n--- Trailers ---\n" + panelHeaders(response.TrailersRaw, response.Trailers))
+	}
+	for _, interim := range response.Interim {
+		fmt.Fprintf(&headers, "\n--- Interim HTTP %d ---\n%s", interim.Status, panelHeaders(nil, interim.Headers))
+	}
+	fmt.Fprintf(&headers, "\n--- CurlPro ---\nElapsed: %v\n", elapsed.Round(time.Microsecond))
 	if failure != nil {
 		fmt.Fprintf(&headers, "Read error · %s\n", cp.Code(failure))
 	}
@@ -226,13 +245,6 @@ func (v *client) reportAttempt(c command, r cp.Request, preview string, response
 	if response.Timing != nil {
 		data, _ := json.Marshal(response.Timing)
 		fmt.Fprintf(&headers, "Timing: %s\n", data)
-	}
-	for _, interim := range response.Interim {
-		fmt.Fprintf(&headers, "HTTP %d\n%s", interim.Status, panelHeaders(nil, interim.Headers))
-	}
-	headers.WriteString(panelHeaders(response.RawHeaders, response.Headers))
-	if len(response.Trailers) > 0 {
-		headers.WriteString("Trailers:\n" + panelHeaders(response.TrailersRaw, response.Trailers))
 	}
 	row.ReceivedHeaders = headers.String()
 	send(row)

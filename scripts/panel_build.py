@@ -1,6 +1,7 @@
 """Build the optional Studio panel adapter against the Qt version used by BAS."""
 
 import hashlib
+import ctypes
 import os
 from pathlib import Path
 import re
@@ -60,19 +61,26 @@ def build(source, target):
                                        encoding="mbcs", errors="replace", stderr=subprocess.STDOUT)
 
     try:
-        run("cl.exe", "/nologo", "/c", "/O2", "/EHsc", "/std:c++17", "/MT", "/DQT_NO_DEBUG",
+        diagnostics = ["/DCURLPRO_PANEL_DIAGNOSTICS"] if os.environ.get("CURLPRO_PANEL_DIAGNOSTICS") == "1" else []
+        run("cl.exe", "/nologo", "/c", "/O2", "/EHsc", "/std:c++17", "/utf-8", "/MT", "/DQT_NO_DEBUG", *diagnostics,
             "/DQT_CORE_LIB", "/DQT_GUI_LIB", "/DQT_WIDGETS_LIB", "/DWIN32", "/I"+str(inc),
             "/DQT_VERSION_MAJOR=5", "/DQT_VERSION_MINOR=6", "/DQT_VERSION_PATCH=0",
             "/Fopanel.obj", str(source.resolve()))
         # The host provides the Qt DLLs. Only import the public symbols used
         # by this translation unit. No Qt runtime is shipped with the module.
         symbols = run("dumpbin.exe", "/symbols", "panel.obj")
-        exports = {"Qt5Core": set(), "Qt5Widgets": set()}
+        exports = {"Qt5Core": set(), "Qt5Widgets": set(), "Qt5Gui": set()}
         # Receiver's vtable references QObject virtual functions through
         # their link thunks, without the __imp_ prefix.
         exports["Qt5Core"].update(re.findall(r"UNDEF.*?\|\s+(\?\w+@QObject@@\S+)", symbols))
+        widgets = r"QApplication|QWidget|QTableWidget(Item)?|QTableView|QPlainTextEdit|QTextEdit|QLabel|QLineEdit|QPushButton|QAbstractButton|QCheckBox|QBoxLayout|QHBoxLayout|QVBoxLayout|QLayout|QLayoutItem"
+        exports["Qt5Widgets"].update(m[0] for m in re.findall(r"UNDEF.*?\|\s+(\?\w+@(" + widgets + r")@@\S+)", symbols))
         for name in re.findall(r"UNDEF.*?\|\s+__imp_(\?\S+|qVersion)(?=\s|$)", symbols):
-            dll = "Qt5Widgets" if re.search(r"@(QApplication|QWidget|QTableWidget(Item)?|QTableView|QPlainTextEdit|QTextEdit|QLabel)@@", name) else "Qt5Core"
+            dll = "Qt5Core"
+            if re.search(r"(?:@|\?\?[01])(" + widgets + r")@@", name):
+                dll = "Qt5Widgets"
+            elif re.search(r"(?:@|\?\?[01])(QGuiApplication|QClipboard|QTextCursor|QTextDocument|QTextOption)@@", name):
+                dll = "Qt5Gui"
             exports[dll].add(name)
         libs = []
         for dll, names in exports.items():
@@ -82,6 +90,18 @@ def build(source, target):
             run("lib.exe", "/nologo", "/machine:x64", "/def:" + dll + ".def", "/out:" + dll + ".lib")
             libs.append(dll + ".lib")
         run("link.exe", "/dll", "/nologo", "panel.obj", "/out:" + str(target.resolve()), "/implib:panel.lib", *libs)
+        # A link against generated import libraries cannot detect a symbol
+        # assigned to the wrong Qt DLL. Verify against installed Studio when
+        # available, before packaging; CI builders need only the Qt headers.
+        runtime = Path(os.environ.get("APPDATA", "")) / "BrowserAutomationStudio/apps/31.3.4"
+        if (runtime / "Qt5Widgets.dll").is_file():
+            with os.add_dll_directory(str(runtime.resolve())):
+                for dll, names in exports.items():
+                    library = ctypes.WinDLL(str(runtime / (dll + ".dll")))
+                    for name in names:
+                        getattr(library, name)
+                ctypes.WinDLL(str(target.resolve()))
+            print("Panel imports verified against installed BAS 31.3.4", flush=True)
     except subprocess.CalledProcessError as e:
         print(e.output[:3000])
         raise

@@ -2,12 +2,21 @@
 // probe and out of compiled / non-recording scripts.
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QJsonArray>
 #include <QtCore/QMetaType>
 #include <QtCore/QPointer>
 #include <QtCore/QEvent>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QWidget>
+#include <QtWidgets/QPlainTextEdit>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QCheckBox>
+#include <QtWidgets/QBoxLayout>
+#include <QtGui/QClipboard>
+#include <QtGui/QTextCursor>
 #include <memory>
+#include <cstdio>
 
 namespace {
 // BAS owns construction/destruction, including the preview state added after
@@ -24,6 +33,84 @@ struct Report {
 };
 static_assert(sizeof(Report) == 112, "Studio 31.3.4 x64 only");
 
+#ifdef CURLPRO_PANEL_DIAGNOSTICS
+void inspectViewer(QWidget *widget) {
+    // Development build only: record widget structure, never HTTP contents.
+    QJsonArray tree;
+    for (auto *child : widget->findChildren<QWidget *>()) {
+        auto *parent = child->parentWidget();
+        auto *layout = parent ? parent->layout() : nullptr;
+        QJsonObject row;
+        row["name"] = child->objectName();
+        row["class"] = QString::fromLatin1(child->metaObject()->className());
+        row["parent"] = parent ? parent->objectName() : QString();
+        row["parentLayout"] = layout ? QString::fromLatin1(layout->metaObject()->className()) : QString();
+        row["hidden"] = child->isHidden();
+        row["width"] = child->width();
+        row["height"] = child->height();
+        tree.append(row);
+    }
+    const auto path = QCoreApplication::applicationDirPath() + "/custom/CurlPro/panel-widget-tree.json";
+    auto *file = _wfopen(reinterpret_cast<const wchar_t *>(path.utf16()), L"wb");
+    if (file) {
+        auto data = QJsonDocument(tree).toJson();
+        fwrite(data.constData(), 1, data.size(), file);
+        fclose(file);
+    }
+}
+#endif
+
+void improveViewer(QWidget *widget) {
+    for (const char *name : {"SentText", "ReceivedText"}) {
+        auto *edit = widget->findChild<QPlainTextEdit *>(name);
+        if (!edit) continue;
+        const auto barName = QString::fromLatin1(name) + "CurlProTools";
+        if (auto *existing = edit->parentWidget()->findChild<QWidget *>(barName)) {
+            existing->show();
+            continue;
+        }
+        auto *layout = qobject_cast<QVBoxLayout *>(edit->parentWidget()->layout());
+        if (!layout) continue;
+        edit->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+        edit->setWordWrapMode(QTextOption::WrapAnywhere);
+        auto *bar = new QWidget(edit->parentWidget());
+        bar->setObjectName(barName);
+        auto *tools = new QHBoxLayout(bar);
+        tools->setContentsMargins(0, 0, 0, 0);
+        auto *search = new QLineEdit(bar);
+        search->setObjectName("CurlProSearch");
+        search->setPlaceholderText(QString::fromUtf8("Поиск в заголовках и теле"));
+        auto *next = new QPushButton(QString::fromUtf8("Далее"), bar);
+        next->setObjectName("CurlProFindNext");
+        auto *copy = new QPushButton(QString::fromUtf8("Копировать всё"), bar);
+        copy->setObjectName("CurlProCopyAll");
+        auto *wrap = new QCheckBox(QString::fromUtf8("Перенос"), bar);
+        wrap->setObjectName("CurlProWrap");
+        wrap->setChecked(true);
+        tools->addWidget(search, 1);
+        tools->addWidget(next);
+        tools->addWidget(copy);
+        tools->addWidget(wrap);
+        layout->insertWidget(0, bar);
+        bar->show();
+        auto find = [edit, search]() {
+            if (search->text().isEmpty()) return;
+            if (!edit->find(search->text())) {
+                edit->moveCursor(QTextCursor::Start);
+                edit->find(search->text());
+            }
+        };
+        QObject::connect(search, &QLineEdit::returnPressed, edit, find);
+        QObject::connect(next, &QPushButton::clicked, edit, find);
+        QObject::connect(copy, &QPushButton::clicked, edit, [edit]() {
+            QApplication::clipboard()->setText(edit->toPlainText());
+        });
+        QObject::connect(wrap, &QCheckBox::toggled, edit, [edit](bool enabled) {
+            edit->setLineWrapMode(enabled ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+        });
+    }
+}
+
 QWidget *sniffer() {
     // All QWidget access is confined to the GUI thread.
     static QPointer<QWidget> current;
@@ -32,6 +119,7 @@ QWidget *sniffer() {
             if (w->inherits("HttpSniffer") &&
                 w->metaObject()->indexOfSlot("NewSnifferReport(SnifferReport)") >= 0) {
                 current = w;
+                improveViewer(w);
                 break;
             }
         }
@@ -68,6 +156,10 @@ void deliver(const QByteArray &json) {
     r->receivedData = QByteArray::fromBase64(QStringRef(&received).toLatin1());
     QMetaObject::invokeMethod(widget, "NewSnifferReport", Qt::DirectConnection,
                               QGenericArgument("SnifferReport", r.get()));
+    improveViewer(widget);
+#ifdef CURLPRO_PANEL_DIAGNOSTICS
+    inspectViewer(widget);
+#endif
 }
 
 // A Go worker thread may have no Qt event dispatcher. Post directly to the

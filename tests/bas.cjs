@@ -345,6 +345,8 @@ action("Get",{...chips,CookiePartitionMode:"cross-site"},'!@CONTENT.same && @CON
 // Record mode retains the client between runs. Clear the intentional unknown
 // job error only after checking that it did not erase the previous response.
 action("Reset", {}, "true", "FinalReset");
+action("Get",{Url:base+"/sniffer-redirect",Headers:"Authorization: Bearer local-test\nX-API-Key: local-key",ContentAsJson:true},
+  '@CONTENT.cookie.indexOf("sniffer_session=local-session") >= 0 && @CONTENT.cookie.indexOf("sniffer_empty=") >= 0 && @CONTENT.authorization === "Bearer local-test" && @CONTENT.key === "local-key"',"SnifferFullHeaders");
 result("finish","true");
 lines.push("})!");
 if(tested.size!==manifest.actions.length) throw Error("Coverage incomplete");
@@ -359,7 +361,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 362) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 364) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -381,6 +383,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 179 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 180 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");
