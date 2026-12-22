@@ -294,7 +294,8 @@ function navigation(root, action) {
   root.parentNode = action;
   root.hasAttribute = () => false;
   root.setAttribute = () => {};
-  load("navigation", {window:{setTimeout: fn=>fn()}, document:{getElementById:()=>root}, $: node=>node}, "Test");
+  load("navigation", {window:{setTimeout: fn=>fn()}, document:{getElementById:()=>root},
+    $: node=>Array.isArray(node) ? collection(node) : node}, "Test");
 }
 {
   const log = new Control("", true);
@@ -315,8 +316,9 @@ function navigation(root, action) {
   }));
   const field = new Control("original");
   const inputs = Object.assign([field], {on:(...args)=>field.on(...args)});
+  const opened = [];
   const panes = ["Main","Async"].map(cpPane => ({
-    dataset:{cpPane}, querySelectorAll:s=>s.includes("preserve") ? inputs : []
+    dataset:{cpPane}, querySelectorAll:s=>s.includes("preserve") ? inputs : [{click:()=>opened.push(cpPane)}]
   }));
   const nav = {hidden:true,querySelectorAll:()=>buttons,querySelector:()=>buttons[1]};
   navigation({querySelector:s=>s==="#WaitAsync"?{checked:true}:null,querySelectorAll:()=>panes},
@@ -329,6 +331,29 @@ function navigation(root, action) {
   assert.deepEqual(panes.map(p=>p.hidden),[false,true]);
   buttons[2].onclick();
   assert.deepEqual(panes.map(p=>p.hidden),[false,false]);
+  // Only the first visit opens a secondary section. Main's optional
+  // URL and JSON fields stay closed even after switching to All.
+  assert.deepEqual(opened,["Async"]);
   assert.equal(field.val(),"edited");
+}
+{
+  const numeric = Object.assign(new Control("400"), {id:"MaxElapsed_number"});
+  const expression = Object.assign(new Control(""), {id:"MaxElapsed"});
+  const selector = {textContent:"int"};
+  const header = {classList:{contains:()=>false, toggle:(key,flag)=>{ header[key]=flag; }}};
+  let clicks = 0;
+  const fields = {"#CpJsonCheck":{closest:()=>header, click:()=>clicks++},
+    "#MaxElapsed":expression, "#MaxElapsed_number":numeric, "#WaitAsync":new Control(),
+    '[data-selector-id="MaxElapsed"]':selector};
+  navigation({querySelector:s=>fields[s],querySelectorAll:()=>[]},
+             {querySelector:()=>({querySelectorAll:()=>[]})});
+  assert.equal(clicks,1);
+  assert.equal(header["cp-configured"],true);
+  numeric.val("0").trigger("input");
+  assert.equal(header["cp-configured"],false);
+  selector.textContent="expression";
+  expression.val("[[LIMIT]]").trigger("change");
+  assert.equal(header["cp-configured"],true);
+  assert.equal(clicks,1);
 }
 console.log("BAS form controls passed including request navigation and output destinations.");

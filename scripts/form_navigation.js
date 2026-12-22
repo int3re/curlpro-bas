@@ -38,9 +38,14 @@
             panes.forEach(function (pane) {
                 pane.hidden = view !== "All" && pane.dataset.cpPane !== view;
                 if (pane.hidden) return;
-                pane.querySelectorAll(".toolbox-section-heading:not(.is-open) input[type=checkbox]").forEach(function (toggle) {
-                    toggle.click();
-                });
+                // Open a secondary tab's main section on first use. Never
+                // expand nested URL/JSON editors or undo a user's collapse.
+                if (pane.dataset.cpPane !== "Main" && !pane.dataset.cpVisited) {
+                    pane.dataset.cpVisited = "1";
+                    pane.querySelectorAll(".toolbox-section-heading:not(.is-open) input[type=checkbox]").forEach(function (toggle) {
+                        toggle.click();
+                    });
+                }
             });
         }
         buttons.forEach(function (button) {
@@ -64,6 +69,28 @@
             refresh();
         });
         nav.hidden = false;
+        // Make saved rules discoverable while keeping a new request short.
+        [["Query","QueryPairs DropEmpty SortQuery RawQuery PreviewOnly"],
+         ["Json","PathQuery Expected Schema MaxElapsed MaxElapsed_number"]].forEach(function (entry) {
+            var toggle=root.querySelector("#Cp"+entry[0]+"Check");
+            if (!toggle) return;
+            var header=toggle.closest(".toolbox-section-heading");
+            var fields=entry[1].split(" ").map(function(key){return root.querySelector("#"+key);}).filter(Boolean);
+            var selector=root.querySelector('[data-selector-id="MaxElapsed"]');
+            function mark() {
+                var numeric=selector && selector.textContent.trim()==="int";
+                var active=fields.some(function(f){
+                    if (f.type==="checkbox") return f.checked;
+                    if (f.id==="MaxElapsed_number") return numeric && Number(f.value)>0;
+                    if (f.id==="MaxElapsed") return !numeric && !!f.value.trim() && f.value.trim()!=="0";
+                    return !!f.value.trim();
+                });
+                header.classList.toggle("cp-configured",active);
+                return active;
+            }
+            $(fields).on("input change",mark);
+            if (mark() && !header.classList.contains("is-open")) toggle.click();
+        });
         show(root.querySelector("#WaitAsync").checked ? "Async" : "Main");
         root.setAttribute("data-cp-ready", "");
     }, 0);

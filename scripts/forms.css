@@ -3,10 +3,10 @@
 .cp-action .cp-bar:empty,.cp-action .cp-preview:empty{display:none}
 .cp-action .cp-bar,.cp-action .cp-grid,.cp-action .cp-rows,.cp-action .cp-json-tree {padding:0 12px}
 .cp-action .cp-chip {border:1px solid var(--cp-line);background:var(--cp-soft);color:var(--cp-ink);
-    padding:4px 10px;line-height:18px;border-radius:6px;cursor:pointer;text-align:left;font:12px "Segoe UI",sans-serif}
+    padding:4px 8px;min-height:26px;box-shadow:none;border-radius:6px;cursor:pointer;text-align:left;font:12px/16px "Segoe UI",sans-serif}
 .cp-action .cp-chip:hover,.cp-action .cp-chip:focus {border-color:var(--cp-accent);color:var(--cp-accent)}
-.cp-action .cp-chip[aria-pressed=true] {color:var(--cp-accent);border-color:var(--cp-accent);background:var(--cp-tint);font-weight:600}
-.cp-action .cp-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:5px;margin-bottom:8px}
+.cp-action .cp-chip[aria-pressed=true] {font-weight:600}
+.cp-action .cp-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(134px,1fr));gap:4px;margin-bottom:8px}
 .cp-action .cp-grid .cp-chip[aria-pressed=true]:before {content:"✓ ";font-weight:bold}
 .cp-action .cp-total {color:var(--cp-muted);margin-right:auto}
 .cp-action .cp-kv {flex-wrap:nowrap}
@@ -30,22 +30,21 @@
     display:flex; flex-wrap:wrap; align-items:center;
 }
 .cp-action .cp-context {
-    margin:3px 15px 10px; padding:9px 12px; gap:9px;
+    margin:2px 15px 7px; padding:6px 9px; gap:7px; line-height:18px;
     background:#fff; border:1px solid var(--cp-line); border-radius:8px;
 }
 .cp-action .cp-context>i {
-    color:var(--cp-accent); text-align:center; font-size:15px;
-    background:var(--cp-tint); border-radius:7px; width:30px; line-height:30px;
+    color:var(--cp-accent); text-align:center; font-size:14px;
+    background:var(--cp-tint); border-radius:7px; width:26px; line-height:26px;
 }
 .cp-action .cp-context>span {flex:1 1 215px}
-.cp-action .cp-effect {padding:14px; margin-bottom:16px}
 .cp-action .cp-effect>i {background:#fff1dc; color:#92510a}
-.cp-action .cp-navigation {margin:3px 15px 10px;gap:4px}
+.cp-action .cp-navigation {margin:2px 15px 6px;gap:4px}
 .cp-action [data-cp-targets] {gap:3px}
 .cp-action .cp-navigation button,.cp-action [data-cp-targets] button,
 .cp-action [data-cp-operation],.cp-action .cp-menu button {
     background:white; border:1px solid var(--cp-line); color:var(--cp-ink);
-    box-shadow:none; padding:6px 11px; border-radius:6px;
+    box-shadow:none; padding:4px 9px; border-radius:6px;
     line-height:18px; font-size:12px; font-weight:500; cursor:pointer;
 }
 .cp-action button[aria-pressed]:hover {background:var(--cp-soft); border-color:#83a8b5}
@@ -63,12 +62,12 @@
 .cp-action .cp-changed[aria-pressed=true]::after {background:#ffdf9a}
 .cp-action .toolbox-section-heading {
     background:#edf3f7!important; color:var(--cp-ink); border-radius:6px!important;
-    box-shadow:none; margin-top:5px!important; margin-bottom:6px!important;
+    box-shadow:none; margin:3px 0 4px!important;
 }
 .cp-action .toolbox-section-heading.is-open {background:var(--cp-tint)!important; color:#075d53}
 .cp-action .toolbox-section-heading:hover {background:#deedea!important}
 .cp-action .toolbox-section-heading>label {
-    color:inherit; font-size:13px; font-weight:600; line-height:18px; white-space:normal;
+    color:inherit; font-size:13px; font-weight:600; line-height:17px; white-space:normal; padding:4px 0!important;
 }
 .cp-action .toolbox-section-heading small {color:#32685f;font-size:12px;font-weight:400}
 .cp-action [data-cp-editor] .form-control,.cp-action .cp-menu input[type=search] {
@@ -91,7 +90,7 @@
 .cp-action .cp-editor-caption {
     clear:both; margin:4px 15px; color:var(--cp-muted); font-weight:600; font-size:12px;
 }
-.cp-action .cp-flags,.cp-action .cp-body-switch {clear:both;gap:5px 14px; margin:6px 15px 9px}
+.cp-action .cp-flags,.cp-action .cp-body-switch {clear:both;gap:3px 12px; margin:4px 15px 6px}
 .cp-action .cp-flags .nice-form-group,.cp-action .cp-body-switch .nice-form-group {margin:0!important}
 .cp-action .cp-flags label,.cp-action .nice-form-group label {color:var(--cp-ink);font-size:12px}
 .cp-action .nice-form-group input:checked+label {color:#006256}
@@ -108,8 +107,8 @@
 .cp-action .cp-menu .cp-choices button:hover {background:var(--cp-tint)}
 .cp-action .cp-menu .cp-choices span,.cp-action .cp-menu summary {color:var(--cp-accent)}
 .cp-action .cp-footer {
-    margin:9px 15px 12px; clear:both; border-top:1px solid var(--cp-line);
-    padding-top:5px; gap:4px 18px; font-size:12px;
+    margin:5px 15px 6px; clear:both; border-top:1px solid var(--cp-line);
+    padding-top:4px; gap:3px 14px; font-size:12px;
 }
 .cp-action .cp-footer details[open] {width:100%;background:#fff;border-radius:6px;padding:0 10px}
 .cp-action .cp-footer summary {cursor:pointer;color:var(--cp-muted);padding:5px 0;list-style:none}
@@ -124,11 +123,81 @@
 .cp-action+.back #ok:hover {background:#005e50}
 .cp-action+.back .btn-danger {background:#fff;color:#40586b;border:1px solid #c8d6df;border-radius:6px}
 .cp-action+.back .btn-danger:hover {background:#edf3f7}
-@media (max-width:760px) {
+
+/* Preserve BAS input groups and their dropdown menus. Reduce the empty
+   space around them without changing the saved controls or tab order. */
+.cp-action .cp-bar {margin:3px 0 5px;padding:0 15px;gap:4px}
+.cp-action .cp-bar .cp-total {font-size:12px;font-weight:600;line-height:24px;
+    color:var(--cp-muted);margin-right:6px}
+.cp-action .cp-bar .cp-manual {margin-left:auto;background:transparent;
+    border-color:transparent;color:var(--cp-muted);text-decoration:underline;text-underline-offset:2px}
+.cp-action .cp-grid,.cp-action .cp-rows {padding:0 15px}
+.cp-action .cp-chip:disabled {opacity:.55;cursor:default}
+.cp-action .cp-chip[aria-pressed=true]:hover,.cp-action .cp-chip[aria-pressed=true] {
+    background:var(--cp-accent);color:#fff;border-color:var(--cp-accent)}
+.cp-action .cp-composer .cp-preview {margin:3px 15px 6px;padding:6px 8px}
+.cp-action .cp-json-tools .cp-bar {padding:0}
+.cp-action .cp-json-tree:not(:empty) {padding:6px;background:var(--cp-soft);
+    border-radius:6px;line-height:20px;margin-bottom:4px;overflow-wrap:anywhere}
+.cp-action [data-cp-editor] .form-group {margin-bottom:4px}
+.cp-action [data-cp-editor] .form-control:not(textarea),
+.cp-action [data-cp-editor] .dropdown-input-type>.btn {height:30px;padding:4px 8px}
+.cp-action [data-cp-editor] .input-group-addon.input-description {padding:4px 8px;line-height:16px}
+.cp-action [data-cp-editor] .dropdown-input-type,
+.cp-action [data-cp-editor] .dropdown-input-type>button {
+    min-width:78px!important;width:78px!important;font-size:12px;padding-left:4px;padding-right:4px}
+.cp-action [data-cp-editor] .dropdown-input-type:has([data-selector-id]:not(:empty)) {white-space:nowrap}
+.cp-action [data-cp-editor] .input-group-multiline:not(:has(.cp-lined)):has(>.input-group-btn.dropdown-input-type) {
+    display:flex;align-items:flex-start;gap:4px}
+.cp-action [data-cp-editor] .input-group-multiline:not(:has(.cp-lined))>textarea {
+    min-width:0;flex:1 1 0;border-radius:4px!important;min-height:42px}
+.cp-action [data-cp-editor] .input-group-multiline>.input-group-btn.dropdown-input-type:not(.cp-body-type) {
+    flex:0 0 78px;padding:0!important;margin:0!important}
+.cp-action .cp-pair {display:flex;flex-wrap:wrap;row-gap:4px;margin-bottom:4px!important}
+.cp-action .cp-pair::before,.cp-action .cp-pair::after {display:none}
+.cp-action .cp-pair>div {flex:1 1 auto;min-width:0}
+.cp-action .cp-pair>div+div {margin-top:0}
+.cp-action .cp-pair .input-group {width:100%;max-width:100%}
+.cp-action .cp-body-switch .nice-form-group {max-width:100%}
+.cp-action .cp-body-switch label {white-space:normal!important}
+.cp-action .toolbox-section-heading.cp-configured label:after {content:"";display:inline-block;
+    margin-left:6px;width:7px;height:7px;border-radius:50%;background:#c86d14}
+.cp-action .cp-optional {margin:3px 15px 5px;clear:both}
+.cp-action .cp-optional>summary {color:var(--cp-ink);padding:5px 8px;
+    background:#edf3f7;border-radius:5px;cursor:pointer;font-size:12px;font-weight:600}
+.cp-action .cp-optional[open]>summary {color:#075d53;background:var(--cp-tint);margin-bottom:4px}
+.cp-action .cp-optional[open]::after {display:block;clear:both;content:""}
+.cp-action .cp-menu {margin-bottom:5px}
+.cp-action .cp-menu .cp-panel,.cp-action .cp-menu details {margin:4px 0;padding:7px 10px}
+.cp-action .cp-menu .cp-choices button {padding:5px 7px}
+.cp-action .cp-menu .cp-line {margin:5px 0}
+.cp-action [data-cp-editor] .input-group:has(.input-description) input:not(:focus)::placeholder {color:transparent!important}
+.cp-action [data-cp-editor] .input-group input#Url[placeholder^="https://"]::placeholder {color:var(--cp-muted)!important}
+.cp-action [data-cp-editor] .cp-kv input::placeholder {color:var(--cp-muted)}
+@media (min-width:761px) {
+    .cp-action #CpFormSettings {display:flex;flex-wrap:wrap;align-items:flex-start;row-gap:3px}
+    .cp-action #CpFormSettings>* {width:100%;min-width:0}
+    .cp-action #CpFormSettings>[data-cp-group] {width:50%}
+    .cp-action #CpFormSettings>[data-cp-group]:has(.is-open) {width:100%}
+    .cp-action #CpFormSettings>[data-cp-group]:not(:has(.is-open)) .toolbox-section-heading {margin:2px 4px!important}
+}
+@media(max-width:760px) {
     .cp-action .cp-pair>div {width:100%!important}
-    .cp-action .cp-pair>div+div {margin-top:5px}
     .cp-action .toolbox-section-heading small {float:none!important;display:block}
-    .cp-action .cp-navigation button {padding:5px 8px}
-    .cp-action .input-group-addon.input-description {width:35%;white-space:normal;overflow-wrap:break-word}
     .cp-action .cp-navigation button i {display:none}
+    .cp-action .input-group-addon.input-description {width:35%;max-width:34vw;overflow-wrap:anywhere}
+    .cp-action .cp-grid {grid-template-columns:repeat(auto-fit,minmax(116px,1fr))}
+    .cp-action [data-cp-editor] .input-group-addon.input-description {white-space:normal}
+    .cp-action .cp-auth {grid-template-columns:1fr}
+    .cp-action .cp-navigation button {padding:4px 7px}
+    .cp-action .cp-bar .cp-total {margin-right:0}
+}
+@media(max-width:470px) {
+    .cp-action .cp-bar .cp-manual {margin-left:0}
+    .cp-action .cp-bar .cp-total {flex:1 0 100%}
+    .cp-action .cp-bar,.cp-action .cp-grid,.cp-action .cp-rows {padding:0 7px}
+    .cp-action .cp-context,.cp-action .cp-footer,.cp-action .cp-navigation {margin-left:7px;margin-right:7px}
+    .cp-action .cp-context>span {flex-basis:160px}
+    .cp-action .input-group-addon.input-description {max-width:31vw}
+    .cp-action [data-cp-editor] .dropdown-input-type>button {padding:4px 2px}
 }

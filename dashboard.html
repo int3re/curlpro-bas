@@ -26,7 +26,7 @@ i{background:var(--f);border-radius:3px;display:block;min-width:1px}.note{paddin
 footer{padding:7px 16px;border-top:1px solid var(--line);color:var(--dim);font-size:12px}
 @media(max-width:820px){body{height:auto}main{display:block}aside{max-height:40vh}article{border-top:1px solid var(--line)}}
 </style>
-<header><strong>Curl<b>Pro</b></strong> <small>1.12</small><span id="live" class="dim">Подключение…</span>
+<header><strong>Curl<b>Pro</b></strong> <small>__BAS_VERSION__</small><span id="live" class="dim">Подключение…</span>
 <button id="pause">Пауза</button><button id="har" title="Только метод, источник, статус, размеры и время. Без пути, параметров, заголовков и тел.">Экспорт HAR</button></header>
 <section id="stats"></section>
 <nav><input id="q" type="search" aria-label="Поиск по адресам, заголовкам и телам" placeholder="Поиск по трафику">
@@ -200,7 +200,7 @@ function exportHar(){
    response:{status:r.Status,statusText:"",httpVersion:"",cookies:[],headers:[],content:{size:r.Received,mimeType:r.Mime.split(";")[0]},redirectURL:"",headersSize:-1,bodySize:r.Received},
    cache:{},timings:{send:0,wait,receive,dns,connect:connect+tls,ssl:tls}}
  });
- return {log:{version:"1.2",creator:{name:"CurlPro BAS",version:"1.12"},entries}}
+ return {log:{version:"1.2",creator:{name:"CurlPro BAS",version:"__BAS_VERSION__"},entries}}
 }
 $("har").onclick=()=>{let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(exportHar(),null,2)],{type:"application/json"}));a.download="curlpro.har";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 $("pin").onclick=()=>{pinned=pinned===selected?0:selected;$("pin").textContent=pinned?"Снять фиксацию #"+pinned:"Зафиксировать для сравнения";view()};

@@ -107,7 +107,7 @@ func (v *client) monitor(c command) (result, error) {
 		}
 		if r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprint(w, dashboardHTML)
+			fmt.Fprint(w, strings.ReplaceAll(dashboardHTML, "__BAS_VERSION__", version))
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+secret)) != 1 {

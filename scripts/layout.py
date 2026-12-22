@@ -19,6 +19,7 @@ INLINE = set("""
     NotContainsBodyText CheckResponseHeaders NotContainsHeadersText Fail Rollback
     LogRetryErrors EnableDelay LogAddThreadSuccess LogAddThreadError
     UsePreset CustomPresetEnabled DebugModeInput DebugModeResult
+    DropEmpty SortQuery RawQuery PreviewOnly
 """.split())
 CHECKS = set(REQUEST_OUTPUTS.values()) | INLINE | options.CHECKS | set("""
     SaveOutputs LogOnly AllCookies
@@ -119,7 +120,7 @@ def arrange(name, op, fields, label, build):
         if section == "Request":
             title = label("Ctrl + V in URL · cURL, fetch, HTTP", "Ctrl + V в URL · cURL, fetch, HTTP")
             hint = label("Paste into an empty URL. Imports method, host, path and a supported media type. No credentials, query or body.",
-                         "Вставьте в пустое поле Url. Переносятся метод, сервер, путь и поддерживаемый Content-Type. Пароли, параметры адреса и тело не переносятся.")
+                         "Вставьте в пустое поле URL. Переносятся метод, сервер, путь и поддерживаемый Content-Type. Пароли, параметры адреса и тело не переносятся.")
             renderer += (""".replace('</label>', '<small data-cp-send-only class="pull-right" title="' + _.escape("""
                          + hint + """) + '">' + _.escape(""" + title
                          + """) + ' <i class="fa fa-question-circle"></i></small></label>')""")
@@ -129,7 +130,7 @@ def arrange(name, op, fields, label, build):
         rows.append("<%= _.template($('#block_end').html())() %>")
 
     def pair(left, right, width=6):
-        percent = {4: 31, 5: 38, 6: 50}[width]
+        percent = {4: 34, 5: 40, 6: 50}[width]
         rows.append(f'<div class="row cp-pair" style="clear:both;margin:0 0 5px"><div class="col-xs-{width}" style="width:{percent}%">')
         place(left)
         rows.append(f'</div><div class="col-xs-{12-width}" style="width:{100-percent}%">')
@@ -223,7 +224,7 @@ def arrange(name, op, fields, label, build):
         place("Content Charset ContentLengthLimit GetAllRedirectHeaders HeadersJson")
         place("FinalUrl Proto Error")
         begin("Json", "JSONPath and validation", "JSONPath и проверка ответа")
-        place("PathQuery Expected Schema MaxElapsed")
+        place("PathQuery Expected MaxElapsed Schema")
         end()
         rows.append('<div data-cp-send-only class="clearfix">')
         place("CheckMatch")
@@ -272,10 +273,12 @@ def arrange(name, op, fields, label, build):
         place("DefaultHeaders UseChromeHints")
         rows.append('</div>')
         place("Profile CustomPreset")
+        rows.append('<div class="clearfix" data-cp-group="Defaults BaseAddress CommonQuery PerSecond PerMinute">')
         begin("Defaults", "Base URL and rate", "Базовый URL и скорость")
         place("BaseAddress CommonQuery")
         pair("PerSecond","PerMinute")
         end()
+        rows.append("</div>")
     if "ToolMode" in fields:
         place("ToolMode")
     if op in ("tune","reset","preset"):
@@ -286,8 +289,20 @@ def arrange(name, op, fields, label, build):
     if op=="tune":
         for key in workspace.TUNE_KEYS.values():
             rows.append('<div class="clearfix" data-cp-option-keys="'+key+'">')
-            place(key)
+            if key == "PerSecond PerMinute":
+                pair("PerSecond","PerMinute")
+            else:
+                place(key)
             rows.append('</div>')
+    if op in ("pages", "events", "monitor"):
+        if op == "pages":
+            place("Url PageKey")
+            pair("FirstPage","PageCount")
+        if op == "events":
+            place("Url")
+            pair("EventCount","WaitSeconds")
+        if op == "monitor":
+            pair("MaxRows","MemoryMiB")
     if op=="compose":
         place("Url QueryPairs")
         flags("DropEmpty SortQuery RawQuery")
@@ -303,7 +318,8 @@ def arrange(name, op, fields, label, build):
     if op == "wsrecv":
         place("Timeout WsOk Binary Frame")
     if op == "getheader":
-        place("Name HeaderId Header")
+        pair("Name","HeaderId")
+        place("Header")
     if op == "client":
         place("SetClientIndex Index Client")
     if op == "savecookies":

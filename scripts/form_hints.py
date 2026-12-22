@@ -12,7 +12,7 @@ MORE = {
         ("Leave the address empty for a direct connection.", "Пустая строка восстанавливает прямое соединение."),
         ("SOCKS5A resolves hostnames on the proxy.", "При выборе SOCKS5A имена разрешаются на прокси-сервере."),
         ("Select auto for a full URL.", "Если указан полный URL прокси, выберите тип auto."),
-        ("Use a BAS variable for the password.", "Пароль лучше указать через переменную BAS."),
+        ("Use a BAS variable for the password.", "Для пароля используйте переменную BAS."),
     ],
     "settings": [
         ("Type a browser, version or system to filter presets.", "Для поиска пресета введите название браузера, версию или систему."),

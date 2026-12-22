@@ -49,6 +49,7 @@ ACTIVE_MODES = {
     "reset": {"Selection":"custom"},
     "tune": {"Scope":"patch", "Selection":"patch", "Patch":"patch"},
     "jobs": {"JobList":"all first success cancel", "WaitSeconds":"all first success"},
+    "batch": {"WaitSeconds":"all first success"},
     "listen": {"Pattern":"wait", "WaitSeconds":"wait", "Reconnects":"start"},
     "monitor": {"MemoryMiB":"start", "MaxRows":"start"},
     "mock": {"Items":"http"},
@@ -56,6 +57,8 @@ ACTIVE_MODES = {
 
 def active_read(op, key, read):
     modes = ACTIVE_MODES.get(op, {}).get(key)
+    if op == "listen" and key == "Reconnects":
+        read = 'inAutoReconnect ? (' + read + ') : {original:""}'
     if op == "tune":
         group = next((name for name, keys in TUNE_KEYS.items() if key in keys.split()), None)
         if group:
@@ -78,12 +81,12 @@ def actions(profiles):
          "Сохраняет настройки в памяти потока без cookies и заголовков. Для окружений задайте отдельные имена.",
          [MODE("save","load","list","delete"),field("ConfigName","Configuration","Конфигурация","Development",["Development","Test","Production"]),SCOPE]),
         ("Tune","Change settings","Изменить настройки","Choose fields to change. Push saves the previous settings until pop.",
-         "Отметьте только изменяемые поля. Для группы используйте «Сохранить и применить», в конце — «Вернуть». Пересоздаёт транспорт. Завершите задания и WebSocket.",
+         "Отметьте только изменяемые поля. Для группы используйте «Сохранить и применить», в конце — «Вернуть». Перед сменой транспорта завершите задания и WebSocket.",
          [MODE("patch","pop","cancel"),SCOPE,SELECT,*BASE,field("Profile","Profile","Профиль","chrome-158-windows",["random",*profiles]),
           field("Device","Device","Устройство"),field("Timeout","Timeout (s)","Тайм-аут, с","30"),
           field("SessionProtocol","HTTP","Протокол","auto",["auto","http1","h2","h3"]),
           field("Proxy","Proxy address","Адрес прокси"),field("PreferredDNS","DNS","DNS"),field("DNSOverHTTPS","DoH","DNS over HTTPS"),
-          field("CoreRetries","Retries","Повторов","2"),field("RetryStatuses","Retry statuses","Статусы повтора","429,503"),
+          field("CoreRetries","Retry count","Число повторов","2"),field("RetryStatuses","Retry statuses","Статусы повтора","429,503"),
           check("RespectRetryAfter","Respect Retry-After","Учитывать Retry-After",True),
           field("Limit","Response MiB","Лимит ответа, МиБ","16"),field("MaxRedirects","Redirect limit","Лимит редиректов","20"),
           check("CacheEnabled","HTTP cache","Кэш HTTP",True),field("CacheMiB","Cache MiB","Размер кэша, МиБ","16"),
@@ -100,7 +103,7 @@ def actions(profiles):
          [MODE("list","all","first","success","cancel"),field("JobList","Job IDs","Номера через запятую"),WAIT]),
         ("Pages","Pagination","Пагинация","Stop on empty results or an HTTP 204.",
          "Меняет номер страницы до пустого результата, HTTP 204 или заданного предела. JSONPath объединяет найденные элементы.",
-         [URL,field("PageKey","Page parameter","Параметр страницы","page"),field("FirstPage","First","Начало","1"),field("PageCount","Page limit","До страниц","10"),PATH]),
+         [URL,field("PageKey","Page parameter","Параметр страницы","page"),field("FirstPage","First page","Первая страница","1"),field("PageCount","Page limit","Лимит страниц","10"),PATH]),
         ("Download","Download file","Загрузить файл","Stream to a local file, resume with matching ETag and Content-Range.",
          "Пишет в .part, готовый файл не заменяет. Докачка требует исходный URL, сильный ETag и точный Content-Range. Прогресс виден в мониторе.",
          [URL,field("FilePath","Destination","Путь к новому файлу"),check("ResumeDownload","Resume partial file","Продолжить загрузку"),WAIT]),

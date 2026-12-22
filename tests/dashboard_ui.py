@@ -38,6 +38,8 @@ def test_dashboard():
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(address)
+            version = (ROOT / "version.txt").read_text(encoding="utf-8").strip()
+            expect(page.locator("header > small")).to_have_text(version)
             page.wait_for_selector("#list button")
             assert page.locator("#list button").count() == len(cases)
             page.click("#pause")
@@ -72,7 +74,9 @@ def test_dashboard():
             with page.expect_download() as downloaded:
                 page.click("#har")
             data = downloaded.value.path().read_text(encoding="utf-8")
-            assert len(json.loads(data)["log"]["entries"]) == 2
+            log = json.loads(data)["log"]
+            assert log["creator"]["version"] == version
+            assert len(log["entries"]) == 2
             assert not any(w in data for w in ("workspace", "fixture", "projects", "items"))
             assert not errors, errors
             browser.close()

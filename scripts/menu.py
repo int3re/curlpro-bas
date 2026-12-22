@@ -53,8 +53,8 @@ def toolbar(name, op, label, build, script):
                     copy(f"CurlPro BAS {version} · curlPro {core} · {len(profiles)}") + '</div></div>')
         panel("examples")
         for title, text, sample in [
-            (tr("GET request", "Get запрос"), tr("Paste into the URL field and enable Save body.", "Вставьте в поле Url и отметьте «Тело ответа»."), "https://example.com/"),
-            (tr("POST with JSON", "Post запрос с JSON"), tr("Set Content-Type to application/json. Paste into Request data.", "Выберите application/json и вставьте в «Данные запроса»."), '{"message":"Hello","id":1}'),
+            (tr("GET request", "GET-запрос"), tr("Paste into the URL field and enable Save body.", "Вставьте в поле URL и отметьте «Тело ответа»."), "https://example.com/"),
+            (tr("POST with JSON", "POST с JSON"), tr("Set Content-Type to application/json. Paste into the text editor.", "Выберите application/json и вставьте в поле «Текст»."), '{"message":"Hello","id":1}'),
             (tr("Request headers", "Заголовки запроса"), tr("Paste into the headers editor.", "Вставьте в редактор заголовков."), "Accept: application/json\nAccept-Language: ru"),
             (tr("Custom settings", "Пользовательские настройки"), tr("Paste into Settings → Custom settings.", "Вставьте в «Настройки» → «Пользовательские настройки»."), '{"Timeout":45,"MaxRedirects":5,"UseKeepAlive":true}'),
         ]:

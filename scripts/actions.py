@@ -38,6 +38,8 @@ def generate(folder, profiles, version, core, devices):
     actions, localize = [], {}
 
     def label(en, ru):
+        if en in localize and localize[en]["ru"] != ru:
+            raise ValueError(f"Conflicting BAS translations for {en!r}")
         localize[en] = {"ru": ru}
         return "tr(" + js(en) + ")"
 
@@ -115,16 +117,17 @@ def generate(folder, profiles, version, core, devices):
             if key == "Code":
                 opts += ",disable_type_chooser:true"
             if key in ("Body", "Headers", "Key", "Code", "FormFields", "FormBuilder", "CustomPreset", "InputValidHeaders", "Devices", "Resolve", "WsHeaders"):
-                height = 120 if key == "Body" or key == "Headers" and name == "Post" else 100
+                height = 88 if key == "Body" else 72
                 if op == "setheader":
-                    height = 267
+                    height = 180
                 opts += ",use_textarea:true,textarea_height:" + str(height)
                 if key == "Headers":
                     opts += ",disable_expression:true,disable_type_chooser:true,replace_linebreaks:true"
                 elif key in ("Body", "Code", "FormFields", "FormBuilder", "CustomPreset", "Devices", "Resolve", "WsHeaders"):
                     opts += ",preserve_line_endings:true"
             if key in workspace.EDITORS:
-                opts += ",use_textarea:true,textarea_height:90,preserve_line_endings:true"
+                height = 88 if key in ("QueryText","Document","Items") else 62
+                opts += f",use_textarea:true,textarea_height:{height},preserve_line_endings:true"
             fields[key] = "<%= _.template($('#input_constructor').html())({" + opts + "}) %>"
             # A wait action has no outgoing request. Do not resolve stale BAS
             # resources or expressions left in the original request controls.
@@ -348,7 +351,7 @@ def generate(folder, profiles, version, core, devices):
            [("Profile", "curlPro profile", "Профиль браузера", DEFAULT, ["random", *profiles]),
             ("Proxy", "Proxy URL (optional)", "URL прокси (необязательно)", "", []),
             ("Timeout", "Timeout in seconds (1–3600)", "Тайм-аут в секундах (1–3600)", "30", []),
-            ("Redirects", "Follow redirects", "Следовать перенаправлениям", "true", ["true", "false"]),
+            ("Redirects", "Follow redirects", "Переходить по редиректам", "true", ["true", "false"]),
             ("MaxRedirects", "Maximum redirects (1–100)", "Максимум перенаправлений (1–100)", "20", []),
             ("ConnectTimeout", "Connection timeout (0 inherits total)", "Тайм-аут соединения (0 для общего)", "0", []),
             ("Limit", "Response limit in MiB (1–64)", "Лимит ответа в МиБ (1–64)", "16", []),
@@ -436,7 +439,7 @@ def generate(folder, profiles, version, core, devices):
            [("Index", "Client index", "Индекс HTTP-клиента", "0", [])],
            [("Client", "Active client", "Текущий клиент", "_cpResult.index")])
     for name, en, ru, field, expr in [
-        ("Url", "Current URL", "Текущий Url", "FinalUrl", '_cpResult.url || ""'),
+        ("Url", "Current URL", "Текущий URL", "FinalUrl", '_cpResult.url || ""'),
         ("GetHeaders", "Get headers", "Содержание заголовков", "HeadersJson", "JSON.stringify(_cpResult.headers || {})"),
         ("GetStatus", "Get status", "Статус ответа", "Status", "_cpResult.status || 0"),
         ("Error", "Last error", "Получить текст ошибки", "Error", '_cpResult.message || ""'),
@@ -455,7 +458,7 @@ def generate(folder, profiles, version, core, devices):
     action("GetHeader", "Get header", "Получить заголовок", "getheader",
            "Case-insensitive header lookup, counting from zero.", "Поиск без учёта регистра. Индексация с нуля.",
            [("Name", "Header name", "Имя заголовка", "Content-Type", []),
-            ("HeaderId", "Header index (-1 for all)", "Номер значения (-1 для всех)", "-1", [])],
+            ("HeaderId", "Header index (-1 for all)", "Номер (−1 для всех)", "-1", [])],
            [("Header", "Header value", "Значение заголовка", '_cpResult.value || ""')])
     action("SetError", "Set error", "Установить текст ошибки", "seterror",
            "An empty string clears the error.", "Пустая строка сбрасывает ошибку.",
@@ -518,7 +521,7 @@ def generate(folder, profiles, version, core, devices):
             ("Body", "Input data", "Входные данные", "", []),
             ("Key", "Key", "Ключ", "", []),
             ("Salt", "Salt", "Соль", "", []),
-            ("Info", "Context or additional data", "Контекст или дополнительные данные", "", [])],
+            ("Info", "Context / AAD", "Контекст / AAD", "", [])],
            [("Result", "Output", "Результат", "_cpResult.value")])
     action("Examples", "Examples", "Примеры", "examples",
            "Return a quick example and documentation link.", "Возвращает пример и ссылку на документацию.",

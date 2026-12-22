@@ -95,7 +95,8 @@ for (const action of manifest.actions) {
   if (action.name === "CurlPro_Settings") {
     assert.match(form, /data-cp-option/);
     assert.match(form, /CpDeviceList/);
-    assert.equal((form.match(/data-cp-group="/g) || []).length, 11);
+    assert.equal((form.match(/data-cp-group="/g) || []).length, 12);
+    assert.match(form, /data-cp-group="Defaults BaseAddress CommonQuery PerSecond PerMinute"/);
     assert.equal(values.InsecureSkipVerify.checked, false);
     assert.equal(values.CacheEnabled.checked, false);
     assert.equal(values.TrustEnv.checked, false);
