@@ -9,6 +9,34 @@ from aiohttp import web
 
 
 async def handler(request):
+    if request.path == "/trace-text":
+        return web.Response(text="start|" + ("A" * 140000) + "|Привет|end")
+    if request.path == "/trace-binary":
+        # A unique final Base64 group makes a cross-page search unambiguous.
+        data = (bytes(range(256)) * 384)[:-6] + b"BAS111"
+        return web.Response(body=data, content_type="application/octet-stream")
+    if request.path == "/trace-retry":
+        count = int(request.cookies.get("trace_step", "0"))
+        if count < 2:
+            response = web.Response(status=503, text=("r" * 70000) + f"|attempt-{count + 1}")
+            response.set_cookie("trace_step", str(count + 1), path="/trace-retry")
+        else:
+            response = web.Response(text="success on third send")
+            response.del_cookie("trace_step", path="/trace-retry")
+        return response
+    if request.path == "/ws-refused":
+        return web.Response(status=403, text="upgrade declined", headers={"X-Reason": "fixture"})
+    if request.path == "/ws-trace":
+        socket = web.WebSocketResponse(compress=False)
+        await socket.prepare(request)
+        await socket.ping(b"probe")
+        await socket.send_str("control ready")
+        async for message in socket:
+            if message.type == web.WSMsgType.BINARY:
+                await socket.send_bytes(message.data)
+                await socket.close(code=1000, message=b"fixture done")
+                break
+        return socket
     if request.path == "/sniffer-redirect":
         return web.Response(status=303, headers=[("Location", "/sniffer-result?token=local-test"),
             ("Set-Cookie", "sniffer_session=local-session; Path=/; HttpOnly"),

@@ -81,13 +81,19 @@ func saveResponse(path string, data []byte) error {
 	return nil
 }
 
-// Go's core rolls back failed handshakes and redirects. For failures during a
-// body read, Do would discard the change log. Retain the stream in that case.
-// Every attempt gets a separate Request so it starts with a fresh change log.
+func (v *client) responseLimit(maxBytes int) int64 {
+	limit := int64(v.config.Limit) << 20
+	if maxBytes > 0 {
+		limit = min(limit, int64(maxBytes))
+	}
+	return limit
+}
+
+// Every attempt gets a separate Request so it starts with a fresh cookie log.
 func (v *client) attempt(r cp.Request, maxBytes int) (*cp.Response, error) {
 	// Preserve received headers even when reading the body fails. Do() has
 	// no response to report on that path; the streaming API retains it.
-	if !r.TrackCookies && maxBytes == 0 && !r.CaptureRequestHeaders {
+	if !r.TrackCookies && maxBytes == 0 && !r.CaptureRequestHeaders && r.OnExchange == nil {
 		return v.session.Do(&r)
 	}
 	st, err := v.session.DoStream(&r)
@@ -98,10 +104,7 @@ func (v *client) attempt(r cp.Request, maxBytes int) (*cp.Response, error) {
 	headersAt := time.Now()
 	resp := &cp.Response{Status: st.Status, URL: st.URL, Headers: st.Headers, Proto: st.Proto, CookieChanges: st.CookieChanges,
 		RawHeaders: st.RawHeaders, RequestHeaders: st.RequestHeaders, History: st.History, Preflights: st.Preflights, Cache: st.Cache, Interim: st.Interim, Conn: st.Conn}
-	limit := int64(v.config.Limit) << 20
-	if maxBytes > 0 {
-		limit = min(limit, int64(maxBytes))
-	}
+	limit := v.responseLimit(maxBytes)
 	resp.Body, err = io.ReadAll(io.LimitReader(st, limit+1))
 	if st.Timing != nil {
 		timing := *st.Timing
@@ -110,8 +113,11 @@ func (v *client) attempt(r cp.Request, maxBytes int) (*cp.Response, error) {
 		resp.Timing = &timing
 	}
 	resp.Trailers, resp.TrailersRaw = st.Trailers(), st.RawTrailers()
-	if err == nil && int64(len(resp.Body)) > limit {
-		err = errors.New("response exceeds the configured size limit")
+	if int64(len(resp.Body)) > limit {
+		resp.Body = resp.Body[:limit]
+		if err == nil {
+			err = errors.New("response exceeds the configured size limit")
+		}
 	}
 	return resp, err
 }
@@ -164,15 +170,20 @@ func (v *client) doRequest(r cp.Request, c command, log *[]string) (result, erro
 		destination = path
 	}
 	r.TrackCookies = c.Rollback
+	var requestID uint64
+	if c.Panel {
+		requestID = panelSequence.Add(1)
+	}
 	for attempt := 1; ; attempt++ {
 		if err := r.Ctx.Err(); err != nil {
 			return nil, err
 		}
-		r.CaptureRequestHeaders = c.Panel
-		start := time.Now()
-		response, err := v.attempt(r, c.ContentLengthLimit)
+		var response *cp.Response
+		var err error
 		if c.Panel {
-			v.reportAttempt(c, r, response, err, attempt, time.Since(start), studioReport)
+			response, err = v.panelAttempt(c, r, requestID, attempt, studioReport)
+		} else {
+			response, err = v.attempt(r, c.ContentLengthLimit)
 		}
 		var out result
 		var reason string

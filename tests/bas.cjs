@@ -347,6 +347,21 @@ action("Get",{...chips,CookiePartitionMode:"cross-site"},'!@CONTENT.same && @CON
 action("Reset", {}, "true", "FinalReset");
 action("Get",{Url:base+"/sniffer-redirect",Headers:"Authorization: Bearer local-test\nX-API-Key: local-key",ContentAsJson:true},
   '@CONTENT.cookie.indexOf("sniffer_session=local-session") >= 0 && @CONTENT.cookie.indexOf("sniffer_empty=") >= 0 && @CONTENT.authorization === "Bearer local-test" && @CONTENT.key === "local-key"',"SnifferFullHeaders");
+// 1.11. The server requires two real core retries and initiates a WS close.
+action("Settings",{CoreRetries:2,RetryStatuses:"503",Backoff:10,InsecureSkipVerify:true},"true","TraceSettings");
+action("Get",{Url:base+"/trace-retry",Attempts:1},'@STATUS === 200 && @CONTENT === "success on third send"',"TraceRetries");
+action("Get",{Url:base+"/trace-text"},'@CONTENT.length === 140017 && @CONTENT.slice(-11) === "|Привет|end"',"TraceTextEnd");
+action("Get",{Url:base+"/trace-binary",Charset:"base64"},'@CONTENT.length === 131072 && @CONTENT.slice(-8) === "QkFTMTEx"',"TraceBinaryEnd");
+action("Post",{Url:base+"/echo?trace=duplex",Body:"Z".repeat(70000)+"|duplex-end",ContentType:"text/plain"},
+  '@CONTENT.length === 70011 && @CONTENT.slice(-11) === "|duplex-end"',"TraceLargeUpload");
+action("WebsocketOpen",{Url:"ws://127.0.0.1:18762/ws-refused"},'!@WSOK && !!@ERROR',"TraceUpgradeRejected");
+action("WebsocketOpen",{Url:"wss://127.0.0.1:18763/ws-trace",Timeout:5},'@WSOK',"TraceWssOpen");
+action("WebsocketRecv",{Timeout:3},'@WSOK && @FRAME === "control ready"',"TracePing");
+action("WebsocketSend",{Body:"AAEC/w==",Encoding:"base64"},'@WSOK',"TraceSendBinary");
+action("WebsocketRecv",{Timeout:3},'@WSOK && @BINARY && @FRAME === "AAEC/w=="',"TraceReceiveBinary");
+action("WebsocketRecv",{Timeout:3},'!@WSOK && !!@ERROR',"TraceServerClose");
+action("WebsocketClose",{},"true","TraceCloseIdempotent");
+action("Reset",{},"true","TraceReset");
 result("finish","true");
 lines.push("})!");
 if(tested.size!==manifest.actions.length) throw Error("Coverage incomplete");
@@ -361,7 +376,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 364) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 390) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -383,6 +398,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 180 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 193 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

@@ -8,11 +8,26 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	cp "github.com/curlpro/curlpro"
+	"golang.org/x/net/websocket"
 )
+
+func panelTestClient(t *testing.T) *client {
+	t.Helper()
+	if _, err := profiles(); err != nil {
+		t.Fatal(err)
+	}
+	v := new(client)
+	t.Cleanup(func() { v.close() })
+	if err := v.configure(command{Profile: defaultProfile}); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
 
 func TestPanelCookiePartition(t *testing.T) {
 	v := &client{config: command{settingsFields: settingsFields{coreFields: coreFields{
@@ -60,13 +75,12 @@ func TestPanelLocalRedirect(t *testing.T) {
 		}
 		r := cp.Request{Method: "POST", URL: server.URL + "/redirect?token=hidden", Body: []byte("sample"), Ctx: context.Background(), TrackCookies: stream, CaptureRequestHeaders: true}
 		v.session.SetHeader("X-Test", "demo")
-		resp, err := v.attempt(r, 0)
+		var rows []panelRow
+		c := command{panelClient: 3, panelJob: 12, Attempts: 3}
+		_, err := v.panelAttempt(c, r, 11, 2, func(row panelRow) { rows = append(rows, row) })
 		if err != nil {
 			t.Fatal(err)
 		}
-		var rows []panelRow
-		c := command{panelClient: 3, panelJob: 12, Attempts: 3}
-		v.reportAttempt(c, r, resp, nil, 2, time.Millisecond, func(row panelRow) { rows = append(rows, row) })
 		if len(rows) != 2 {
 			t.Fatalf("stream=%v: got %d rows", stream, len(rows))
 		}
@@ -96,26 +110,23 @@ func TestPanelLocalRedirect(t *testing.T) {
 	}
 }
 
-func TestPanelBodyLimitsAndError(t *testing.T) {
+func TestPanelBodyAndError(t *testing.T) {
 	const url = "https://example.test/a?z=1&z=2&b=%20"
 	if panelURL(url) != url {
 		t.Error("lost original URL spelling")
 	}
-	for _, s := range []string{
-		panelURL("https://hidden:hidden@example.test/a?access_token=hidden#hidden"),
-		string(panelBody(bytes.Repeat([]byte("hidden"), panelLimit))),
-		string(panelBody([]byte("hidden\xff"))),
-		string(panelBody([]byte("hidden\x00"))),
-	} {
-		if strings.Contains(s, "hidden") {
-			t.Error("sensitive data not removed")
-		}
+	if strings.Contains(panelURL("https://hidden:hidden@example.test/a?access_token=hidden#hidden"), "hidden") {
+		t.Error("proxy metadata leaked")
 	}
-	var rows []panelRow
-	v := new(client)
-	v.reportAttempt(command{}, cp.Request{Method: "GET", URL: url}, nil, errors.New("hidden"), 1, time.Millisecond, func(r panelRow) { rows = append(rows, r) })
-	if len(rows) != 1 || rows[0].Status != 0 || strings.Contains(rows[0].ReceivedHeaders, "hidden") {
+	fail := exchangeRow(cp.Exchange{Method: "GET", Kind: "failure", Err: errors.New("hidden")}, "")
+	if fail.Status != 0 || strings.Contains(fail.ReceivedHeaders, "hidden") {
 		t.Error("wrong failure report")
+	}
+	for _, b := range [][]byte{bytes.Repeat([]byte("long 🐋"), 50000), {0, 1, 2, 255}, {255, 254, 1}} {
+		row := exchangeRow(cp.Exchange{Response: cp.Response{RequestHeaders: [][2]string{{"Host", "test"}}, Body: b}, RequestBody: b}, "")
+		if !bytes.Equal(row.SentData, b) || !bytes.Equal(row.ReceivedData, b) || row.SentBytes != len(b) || row.ReceivedBytes != len(b) || binaryBody(b) != (b[0] != 'l') {
+			t.Fatal("body was lost or mislabeled")
+		}
 	}
 }
 
@@ -142,9 +153,6 @@ func TestPanelFullHeaders(t *testing.T) {
 	if got := panelHeaders(nil, map[string][]string{"Set-Cookie": {"one=1", "two=2"}}); strings.Count(got, "Set-Cookie:") != 2 {
 		t.Fatal("merged map values")
 	}
-	if string(panelBody([]byte(`{"cookies":"one=1"}`))) != `{"cookies":"one=1"}` {
-		t.Fatal("ordinary JSON response hidden")
-	}
 }
 
 func TestPanelCrossOriginHeaders(t *testing.T) {
@@ -159,19 +167,14 @@ func TestPanelCrossOriginHeaders(t *testing.T) {
 		http.Redirect(w, r, strings.Replace(target.URL, "127.0.0.1", "localhost", 1), 302)
 	}))
 	defer origin.Close()
-	v := new(client)
-	defer v.close()
-	if err := v.configure(command{Profile: defaultProfile}); err != nil {
-		t.Fatal(err)
-	}
+	v := panelTestClient(t)
 	r := cp.Request{Method: "GET", URL: origin.URL, CaptureRequestHeaders: true,
 		Headers: map[string]string{"Authorization": "Bearer local-test"}}
-	response, err := v.attempt(r, 0)
+	var rows []panelRow
+	_, err := v.panelAttempt(command{}, r, 1, 1, func(row panelRow) { rows = append(rows, row) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rows []panelRow
-	v.reportAttempt(command{}, r, response, nil, 1, time.Millisecond, func(row panelRow) { rows = append(rows, row) })
 	wire := <-seen
 	if len(rows) != 2 || !strings.Contains(rows[0].SentHeaders, "Bearer local-test") {
 		t.Fatal("initial authorization missing")
@@ -189,20 +192,98 @@ func TestPanelInterruptedResponse(t *testing.T) {
 		rw.Flush()
 	}))
 	defer server.Close()
-	v := new(client)
-	defer v.close()
-	if err := v.configure(command{Profile: defaultProfile}); err != nil {
-		t.Fatal(err)
-	}
+	v := panelTestClient(t)
 	r := cp.Request{Method: "GET", URL: server.URL, CaptureRequestHeaders: true}
-	resp, err := v.attempt(r, 0)
+	var rows []panelRow
+	resp, err := v.panelAttempt(command{}, r, 1, 1, func(row panelRow) { rows = append(rows, row) })
 	if err == nil || resp == nil {
 		t.Fatalf("expected partial response, got %v %v", resp, err)
 	}
-	var rows []panelRow
-	v.reportAttempt(command{}, r, resp, err, 1, time.Millisecond, func(row panelRow) { rows = append(rows, row) })
-	if len(rows) != 1 || !strings.Contains(rows[0].ReceivedHeaders, "Set-Cookie: interrupted=value") || !strings.Contains(rows[0].ReceivedHeaders, "Read error") {
+	if len(rows) != 1 || string(rows[0].ReceivedData) != "short" || !strings.Contains(rows[0].ReceivedHeaders, "Set-Cookie: interrupted=value") || !strings.Contains(rows[0].ReceivedHeaders, "Read error") {
 		t.Fatal("lost headers on truncated response")
+	}
+}
+
+func TestPanelConfiguredLimit(t *testing.T) {
+	body := bytes.Repeat([]byte("abcd"), 20000)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(body)
+	}))
+	defer server.Close()
+	v := panelTestClient(t)
+	for _, limit := range []int{len(body), len(body) - 1} {
+		var rows []panelRow
+		var c command
+		c.ContentLengthLimit = limit
+		_, err := v.panelAttempt(c, cp.Request{Method: "GET", URL: server.URL}, 1, 1, func(row panelRow) {
+			rows = append(rows, row)
+		})
+		short := limit < len(body)
+		if len(rows) != 1 || (err != nil) != short || !bytes.Equal(rows[0].ReceivedData, body[:limit]) ||
+			strings.Contains(rows[0].ReceivedHeaders, "Incomplete body") != short {
+			t.Fatalf("incorrect body or incomplete flag at limit %d: %v", limit, err)
+		}
+	}
+}
+
+func TestPanelRetryBodies(t *testing.T) {
+	large := bytes.Repeat([]byte{0, 255, 1, 3}, 45000)
+	var count atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if count.Add(1) == 1 {
+			w.Header().Set("X-Answer", "temporary")
+			w.WriteHeader(503)
+			w.Write(large)
+			return
+		}
+		w.Write([]byte("ready"))
+	}))
+	defer server.Close()
+	v := panelTestClient(t)
+	var rows []panelRow
+	r := cp.Request{Method: "GET", URL: server.URL, Retry: &cp.RetryPolicy{Attempts: 2, Backoff: time.Millisecond}}
+	resp, err := v.panelAttempt(command{}, r, 2, 1, func(row panelRow) { rows = append(rows, row) })
+	if err != nil || len(rows) != 2 || count.Load() != 2 || resp.Status != 200 {
+		t.Fatal("unexpected attempts", len(rows), err)
+	}
+	if rows[0].Status != 503 || !bytes.Equal(rows[0].ReceivedData, large) || !strings.Contains(rows[0].ReceivedHeaders, "retry-status") ||
+		!strings.Contains(rows[0].ReceivedHeaders, "retry delay") || !strings.Contains(rows[0].ReceivedHeaders, "temporary") ||
+		!strings.Contains(rows[1].SentHeaders, "Exchange #2") || string(rows[1].ReceivedData) != "ready" {
+		t.Fatal("retry and terminal response were mixed")
+	}
+}
+
+func TestSocketPanelEcho(t *testing.T) {
+	server := httptest.NewServer(websocket.Server{Handler: func(ws *websocket.Conn) {
+		defer ws.Close()
+		var data []byte
+		if websocket.Message.Receive(ws, &data) == nil {
+			websocket.Message.Send(ws, data)
+		}
+		websocket.Message.Receive(ws, &data)
+	}})
+	defer server.Close()
+	v := panelTestClient(t)
+	var rows []panelRow
+	address := "ws" + strings.TrimPrefix(server.URL, "http") + "/"
+	ws, err := v.session.DialWebSocket(address, cp.WebSocketOptions{Timeout: 3 * time.Second,
+		OnTrace: socketPanel(address, defaultProfile, 3, func(row panelRow) { rows = append(rows, row) })})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := []byte{0, 255, 2}
+	if err = ws.Send(true, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ws.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	ws.Close(1000, "ok")
+	if len(rows) != 4 || rows[0].Status != 101 || !strings.Contains(strings.ToLower(rows[0].SentHeaders), "sec-websocket-key:") ||
+		!strings.Contains(strings.ToLower(rows[0].ReceivedHeaders), "sec-websocket-accept:") ||
+		!bytes.Equal(rows[1].SentData, b) || !bytes.Equal(rows[2].ReceivedData, b) || !rows[2].ReceivedBinary ||
+		!strings.Contains(rows[3].SentHeaders, "Close: 1000") {
+		t.Fatalf("incorrect WebSocket trace: %d rows", len(rows))
 	}
 }
 

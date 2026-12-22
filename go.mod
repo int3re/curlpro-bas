@@ -3,7 +3,7 @@ module github.com/int3re/curlpro-bas
 go 1.27.0
 
 require (
-	github.com/curlpro/curlpro v0.42.1
+	github.com/curlpro/curlpro v0.42.2
 	golang.org/x/crypto v0.55.0
 	golang.org/x/net v0.58.0
 )
@@ -18,4 +18,4 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 )
 
-replace github.com/curlpro/curlpro => github.com/int3re/curlpro v0.42.1
+replace github.com/curlpro/curlpro => github.com/int3re/curlpro v0.42.2

@@ -3,13 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -21,10 +22,11 @@ import (
 type panelRow struct {
 	Method, URL, Mime, SentHeaders, ReceivedHeaders string
 	Status, SentBytes, ReceivedBytes                int
-	SentData, ReceivedData                          []byte
+	SentData, ReceivedData                          []byte `json:"-"`
+	SentBinary, ReceivedBinary                      bool
 }
 
-const panelLimit = 64 << 10
+var panelSequence atomic.Uint64
 
 var privateName = regexp.MustCompile("(?i)auth|cookie|secret|token|key|passw|passwd|session|signature|credential|bearer|csrf|xsrf|(^|[-_])sid($|[-_])")
 
@@ -75,15 +77,8 @@ func panelHeaders(raw [][2]string, h map[string][]string) string {
 	return buf.String()
 }
 
-func panelBody(body []byte) []byte {
-	// Don't retain the source buffers of large downloads or multipart uploads.
-	if len(body) > panelLimit {
-		return []byte("[body larger than 64 KiB]")
-	}
-	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
-		return []byte("[binary body]")
-	}
-	return body
+func binaryBody(body []byte) bool {
+	return !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0
 }
 
 // Serializing the command or options would include proxy credentials,
@@ -159,8 +154,10 @@ func panelSent(method, address, proto string, fields [][2]string, info string) s
 	return text.String()
 }
 
-func (v *client) reportAttempt(c command, r cp.Request, response *cp.Response, failure error, attempt int, elapsed time.Duration, send func(panelRow)) {
-	info := fmt.Sprintf("CurlPro %s · client %d · profile %s · attempt %d/%d", cp.Version, c.panelClient, v.config.Profile, attempt, max(c.Attempts, 1))
+// Consume intermediate exchanges as they happen. Only the final header event
+// waits for the response body. Replaying Response.History would duplicate rows.
+func (v *client) panelAttempt(c command, r cp.Request, requestID uint64, attempt int, send func(panelRow)) (*cp.Response, error) {
+	info := fmt.Sprintf("CurlPro %s · client %d · profile %s · request #%d · attempt %d/%d", cp.Version, c.panelClient, v.config.Profile, requestID, attempt, max(c.Attempts, 1))
 	if v.config.Device != "" {
 		info += " · device " + v.config.Device
 	}
@@ -168,50 +165,52 @@ func (v *client) reportAttempt(c command, r cp.Request, response *cp.Response, f
 		info += fmt.Sprintf(" · job %d", c.panelJob)
 	}
 	info += "\n" + v.panelOptions(r)
-	method, body := r.Method, r.Body
-	makeRow := func(address string, status int, proto string, fields [][2]string) panelRow {
-		return panelRow{Method: method, URL: address, Status: status,
-			SentHeaders: panelSent(method, address, proto, fields, info),
-			SentData:    panelBody(body), SentBytes: len(body)}
-	}
-	if response == nil {
-		row := makeRow(r.URL, 0, "", nil)
-		row.ReceivedHeaders = fmt.Sprintf("CurlPro · %s · %v", cp.Code(failure), elapsed.Round(time.Microsecond))
-		var cors *cp.CORSError
-		if errors.As(failure, &cors) {
-			row.Method, row.Status = "OPTIONS", cors.Status
-			row.SentHeaders = panelSent("OPTIONS", cors.URL, "", nil, info)
-			row.ReceivedHeaders = fmt.Sprintf("HTTP %d\n", cors.Status) + panelHeaders(nil, cors.Headers) + "\n--- CORS preflight refused ---\n"
-		}
-		send(row)
-		return
-	}
-	pre := response.Preflights
-	preflight := func(address string) {
-		if len(pre) == 0 || pre[0].URL != address {
+	start := time.Now()
+	var final cp.Exchange
+	r.TraceBodyLimit = v.responseLimit(c.ContentLengthLimit)
+	r.OnExchange = func(e cp.Exchange) {
+		if e.Kind == "response" || e.Kind == "failure" {
+			final = e
 			return
 		}
-		p := pre[0]
-		pre = pre[1:]
-		if !p.Cached {
-			send(panelRow{Method: "OPTIONS", URL: p.URL, Status: p.Status,
-				SentHeaders:     panelSent("OPTIONS", p.URL, p.Proto, p.RequestHeaders, info+"CORS preflight\n"),
-				ReceivedHeaders: fmt.Sprintf("%s %d\n", p.Proto, p.Status) + panelHeaders(p.RawHeaders, p.Headers)})
-		}
+		send(exchangeRow(e, info))
 	}
-	for i, hop := range response.History {
-		preflight(hop.URL)
-		row := makeRow(hop.URL, hop.Status, hop.Proto, hop.RequestHeaders)
-		row.ReceivedHeaders = fmt.Sprintf("%s %d\n", hop.Proto, hop.Status) + panelHeaders(hop.RawHeaders, hop.Headers) + fmt.Sprintf("\n--- Redirect %d ---\n", i+1)
-		send(row)
-		if hop.Status == 303 && method != "HEAD" || (hop.Status == 301 || hop.Status == 302) && method == "POST" {
-			method, body = "GET", nil
-		}
+	resp, err := v.attempt(r, c.ContentLengthLimit)
+	if final.Kind == "" {
+		// Validation may fail before the first network event.
+		final = cp.Exchange{Method: r.Method, Kind: "failure", Err: err, Elapsed: time.Since(start)}
+		final.URL = r.URL
 	}
-	preflight(response.URL)
-	row := makeRow(response.URL, response.Status, response.Proto, response.RequestHeaders)
-	row.ReceivedBytes = len(response.Body)
-	row.ReceivedData = panelBody(response.Body)
+	if resp != nil {
+		final.Response = *resp
+		final.Err = err
+		final.BodyIncomplete = err != nil
+	}
+	info += fmt.Sprintf("Total elapsed: %v\n", time.Since(start).Round(time.Microsecond))
+	send(exchangeRow(final, info))
+	return resp, err
+}
+
+func panelError(err error) string {
+	if code := cp.Code(err); code != "" {
+		return string(code)
+	}
+	return "transport error"
+}
+
+func exchangeRow(e cp.Exchange, info string) panelRow {
+	label := fmt.Sprintf("Exchange #%d · %s", e.Sequence, e.Kind)
+	if e.RetryDelay > 0 {
+		label += fmt.Sprintf(" · retry delay %v", e.RetryDelay.Round(time.Microsecond))
+	}
+	row := panelRow{Method: e.Method, URL: e.URL, Status: e.Status,
+		SentHeaders:  panelSent(e.Method, e.URL, e.Proto, e.RequestHeaders, info+label+"\n"),
+		ReceivedData: e.Body, ReceivedBytes: len(e.Body)}
+	if len(e.RequestHeaders) > 0 {
+		row.SentData = e.RequestBody
+		row.SentBytes = len(e.RequestBody)
+	}
+	response := &e.Response
 	for name, values := range response.Headers {
 		if strings.EqualFold(name, "Content-Type") && len(values) > 0 {
 			row.Mime = values[0]
@@ -219,7 +218,9 @@ func (v *client) reportAttempt(c command, r cp.Request, response *cp.Response, f
 		}
 	}
 	var headers strings.Builder
-	fmt.Fprintf(&headers, "%s %d\n", response.Proto, response.Status)
+	if response.Status != 0 {
+		fmt.Fprintf(&headers, "%s %d\n", response.Proto, response.Status)
+	}
 	headers.WriteString(panelHeaders(response.RawHeaders, response.Headers))
 	if len(response.Trailers) > 0 {
 		headers.WriteString("\n--- Trailers ---\n" + panelHeaders(response.TrailersRaw, response.Trailers))
@@ -227,9 +228,19 @@ func (v *client) reportAttempt(c command, r cp.Request, response *cp.Response, f
 	for _, interim := range response.Interim {
 		fmt.Fprintf(&headers, "\n--- Interim HTTP %d ---\n%s", interim.Status, panelHeaders(nil, interim.Headers))
 	}
-	fmt.Fprintf(&headers, "\n--- CurlPro ---\nElapsed: %v\n", elapsed.Round(time.Microsecond))
-	if failure != nil {
-		fmt.Fprintf(&headers, "Read error · %s\n", cp.Code(failure))
+	fmt.Fprintf(&headers, "\n--- CurlPro ---\n%s\nElapsed: %v\n", label, e.Elapsed.Round(time.Microsecond))
+	if e.BodyIncomplete {
+		headers.WriteString("Incomplete body · read interrupted or configured limit reached\n")
+	}
+	if e.Err != nil {
+		prefix := "Error"
+		if e.Kind == "response" {
+			prefix = "Read error"
+		}
+		if cp.Code(e.Err) == cp.CodeCORS {
+			prefix = "CORS preflight refused"
+		}
+		fmt.Fprintf(&headers, "%s · %s\n", prefix, panelError(e.Err))
 	}
 	if response.Cache != "" {
 		fmt.Fprintf(&headers, "Cache: %s\n", response.Cache)
@@ -247,5 +258,66 @@ func (v *client) reportAttempt(c command, r cp.Request, response *cp.Response, f
 		fmt.Fprintf(&headers, "Timing: %s\n", data)
 	}
 	row.ReceivedHeaders = headers.String()
-	send(row)
+	return row
+}
+
+// The connection owns the callback. Reset, replacement, cancellation and
+// automatic control frames all use it, even outside a standalone WS action.
+func socketPanel(address, profile string, clientID int, send func(panelRow)) func(cp.WebSocketEvent) {
+	id := panelSequence.Add(1)
+	start := time.Now()
+	var mu sync.Mutex
+	seq := 0
+	return func(e cp.WebSocketEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		seq++
+		info := fmt.Sprintf("WebSocket #%d · client %d · profile %s · event %d", id, clientID, profile, seq)
+		if e.Handshake != nil {
+			kind := "upgrade"
+			if e.Err != nil {
+				kind = "upgrade failed"
+			}
+			row := exchangeRow(cp.Exchange{Response: *e.Handshake, Sequence: seq, Kind: kind, Method: "GET", Elapsed: time.Since(start), Err: e.Err, BodyIncomplete: e.BodyIncomplete}, info+"\n")
+			row.ReceivedHeaders += info + "\n"
+			send(row)
+			return
+		}
+		direction, arrow := "received", "←"
+		if e.Outgoing {
+			direction, arrow = "sent", "→"
+		}
+		op := map[byte]string{0: "CONT", 1: "TEXT", 2: "BINARY", 8: "CLOSE", 9: "PING", 10: "PONG"}[e.Opcode]
+		if op == "" {
+			op = fmt.Sprintf("0x%X", e.Opcode)
+		}
+		label := op
+		switch e.Kind {
+		case "message":
+			label = "MSG"
+		case "error":
+			label = "ERROR"
+		}
+		details := fmt.Sprintf("%s\n+%v · %s · %s · %s · %d bytes\n", info, time.Since(start).Round(time.Microsecond), direction, e.Kind, op, len(e.Payload))
+		if e.Kind == "frame" {
+			details += fmt.Sprintf("Opcode: 0x%X · FIN: %t · RSV1: %t · MASK: %t\n", e.Opcode, e.FIN, e.RSV1, e.Masked)
+		}
+		if e.Kind == "message" {
+			details += "Decoded message · not an additional frame\n"
+		}
+		if e.Opcode == 8 {
+			details += fmt.Sprintf("Close: %d %q\n", e.CloseCode, e.CloseReason)
+		}
+		if e.Err != nil {
+			details += "Error: " + panelError(e.Err) + "\n"
+		}
+		row := panelRow{Method: arrow + " " + label, URL: address, SentHeaders: details, ReceivedHeaders: details}
+		binary := e.Opcode == 2 || e.Opcode == 8 || e.RSV1
+		if e.Outgoing {
+			row.SentData, row.SentBytes, row.SentBinary = e.Payload, len(e.Payload), binary
+		} else {
+			row.ReceivedData, row.ReceivedBytes, row.ReceivedBinary = e.Payload, len(e.Payload), binary
+		}
+		send(row)
+	}
 }

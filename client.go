@@ -414,12 +414,26 @@ func checkRelease(ctx context.Context, panel bool) (result, error) {
 	client := http.Client{Timeout: 15 * time.Second}
 	started := time.Now()
 	resp, err := client.Do(req)
+	var body []byte
+	if err == nil {
+		const limit = 1 << 20
+		body, err = io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		resp.Body.Close()
+		if len(body) > limit {
+			body = body[:limit]
+			err = errors.New("GitHub release metadata exceeds 1 MiB")
+		}
+	}
 	if panel {
 		row := panelRow{Method: "GET", URL: endpoint, SentHeaders: "CurlPro BAS · GitHub Releases"}
 		if resp != nil {
 			row.Status = resp.StatusCode
 			row.Mime = resp.Header.Get("Content-Type")
 			row.ReceivedHeaders = resp.Proto + " " + resp.Status + "\n" + panelHeaders(nil, resp.Header)
+			row.ReceivedData, row.ReceivedBytes = body, len(body)
+			if err != nil {
+				row.ReceivedHeaders += "\nIncomplete body · read interrupted or configured limit reached"
+			}
 		} else {
 			row.ReceivedHeaders = "GitHub unavailable"
 		}
@@ -429,14 +443,13 @@ func checkRelease(ctx context.Context, panel bool) (result, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("GitHub: %s", resp.Status)
 	}
 	var release struct {
 		Tag string `json:"tag_name"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
+	if err := json.Unmarshal(body, &release); err != nil {
 		return nil, err
 	}
 	available, err := newer(release.Tag, version)
