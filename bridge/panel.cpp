@@ -17,6 +17,8 @@
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QBoxLayout>
 #include <QtGui/QClipboard>
+#include <QtGui/QDesktopServices>
+#include <QtCore/QUrl>
 #include <QtGui/QTextCursor>
 #include <memory>
 #include <cstdio>
@@ -275,6 +277,16 @@ void improveViewer(QWidget *widget) {
         tools->addWidget(bar->forward);
         tools->addWidget(copy);
         tools->addWidget(wrap);
+        auto *monitor = new QPushButton(QString::fromUtf8("Обзор"), bar);
+        monitor->setObjectName("CurlProDashboard");
+        monitor->setToolTip(QString::fromUtf8("Фильтры, сравнение, JSON, HEX и статистика"));
+        monitor->hide();
+        tools->addWidget(monitor);
+        QObject::connect(monitor, &QPushButton::clicked, bar, [monitor]() {
+            const QUrl url(monitor->property("cpDashboard").toString());
+            if (url.scheme()=="http" && url.host()=="127.0.0.1" && url.port()>0 && url.userInfo().isEmpty())
+                QDesktopServices::openUrl(url);
+        });
         layout->insertWidget(0, bar);
         bar->show();
         bar->refresh();
@@ -350,6 +362,11 @@ void deliver(const QByteArray &json, const QByteArray &sent, const QByteArray &r
         }
     }
     improveViewer(widget);
+    const auto link=data.value("Dashboard").toString();
+    for (auto *button : widget->findChildren<QPushButton *>("CurlProDashboard")) {
+        button->setProperty("cpDashboard", link);
+        button->setVisible(!link.isEmpty());
+    }
 #ifdef CURLPRO_PANEL_DIAGNOSTICS
     inspectViewer(widget);
     inspectFixture(*r, table && table->rowCount() == before + 1 ? table->item(before, 0) : nullptr, widget);

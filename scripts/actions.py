@@ -4,6 +4,7 @@ import json
 
 import handlers
 import presentation
+import workspace
 from options import CHECKS as CORE_CHECKS
 from menu import TABS
 from controls import extend
@@ -42,6 +43,12 @@ def generate(folder, profiles, version, core, devices):
 
     def action(name, en, ru, op, help_en, help_ru, inputs=(), outputs=()):
         inputs, outputs = extend(op, inputs, outputs)
+        if op == "reset":
+            inputs.extend(workspace.RESET)
+        if op == "request":
+            inputs.extend(workspace.REQUEST)
+        if op == "settings":
+            inputs.extend(workspace.BASE)
         input_keys = {i[0] for i in inputs}
         output_keys = {i[0] for i in outputs}
         def visible(key):
@@ -54,7 +61,7 @@ def generate(folder, profiles, version, core, devices):
         fields = {}
         select, args, preview = [], [], []
         payload = ['op:' + js(op)]
-        if op in ("request", "wsopen", "updates"):
+        if op in ("request", "wsopen", "updates", "batch", "pages", "download", "diagnose", "events", "graphql", "grpc", "listen"):
             payload.append('panel:typeof ScriptWorker!=="undefined" && typeof ScriptWorker.GetIsRecord==="function" && !!ScriptWorker.GetIsRecord()')
         if op == "request":
             select.append('var inWaitAsync = $("#WaitAsync").is(":checked");')
@@ -78,7 +85,7 @@ def generate(folder, profiles, version, core, devices):
                 args.append(var + ":" + var)
                 if op == "content" and key == "ParseJson":
                     payload.append("contentasjson:<%= inParseJson %>")
-                if key in CORE_CHECKS or key in ("AllCookies", "DefaultHeaders", "UseChromeHints", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
+                if key in workspace.FLAGS or key in CORE_CHECKS or key in ("AllCookies", "DefaultHeaders", "UseChromeHints", "UseProxy", "UseHeaders", "UseCookies", "Follow", "Rollback",
                            "ContentNotEmpty", "ContentAsJson", "GetAllRedirectHeaders", "DelayPow", "LogRetryErrors",
                            "NotContainsCode", "NotContainsBodyText", "NotContainsHeadersText", "AsyncMode", "WaitAsync",
                            "UseKeepAlive", "DebugMode", "DebugModeInput", "DebugModeResult", "DebugToLog",
@@ -116,6 +123,8 @@ def generate(folder, profiles, version, core, devices):
                     opts += ",disable_expression:true,disable_type_chooser:true,replace_linebreaks:true"
                 elif key in ("Body", "Code", "FormFields", "FormBuilder", "CustomPreset", "Devices", "Resolve", "WsHeaders"):
                     opts += ",preserve_line_endings:true"
+            if key in workspace.EDITORS:
+                opts += ",use_textarea:true,textarea_height:90,preserve_line_endings:true"
             fields[key] = "<%= _.template($('#input_constructor').html())({" + opts + "}) %>"
             # A wait action has no outgoing request. Do not resolve stale BAS
             # resources or expressions left in the original request controls.
@@ -126,13 +135,14 @@ def generate(folder, profiles, version, core, devices):
                     read = 'inInheritLimits ? {original:""} : ' + read
             if key in ("CacheDir", "CacheMiB"):
                 read = 'inCacheEnabled ? ' + read + ' : {original:""}'
-            if key in ("Device", "Devices"):
+            if key in ("Device", "Devices") and op=="settings":
                 read = '$("#UsePreset").is(":checked") && inProfile.updated === \'"random"\' ? {original:""} : ' + read
             if op == "frombrowser":
                 enabled = "!inAllCookies" if key in ("Origin", "Name") else "inAllCookies"
                 read = '(' + enabled + ') ? ' + read + ' : {original:""}'
+            read = workspace.active_read(op, key, read)
             select.append(f'var {var} = {read};')
-            if key in ("Method", "Timeout", "Redirects") or (key == "Name" and op != "setheader") or (key == "Url" and op != "request"):
+            if key in ("Method", "Timeout", "Redirects") and op != "tune" or (key == "Name" and op != "setheader") or (key == "Url" and op != "request"):
                 required = "!inWaitAsync && " if op == "request" else ("!inAllCookies && " if op == "frombrowser" else "")
                 select.append('if(' + required + '!' + var + '.original.length){Invalid(' +
                               label("Required field", "Обязательное поле") + ' + " ' + key + '");return;}')
@@ -169,7 +179,7 @@ def generate(folder, profiles, version, core, devices):
             if key == "Body" and "BodyMode" in input_keys:
                 expr = '(String(<%= inBodyMode %>) === "pairs" ? String(<%= inFormFields %>) : (String(<%= inBodyMode %>) === "advanced" ? String(<%= inFormBuilder %>) : ' + expr + '))'
             payload.append(key.lower() + ":" + expr)
-            if key in ("Profile", "Url", "Name", "Action", "Index", "Snapshot") or (key == "Method" and name == "Request"):
+            if key in ("ToolMode","Target","Scope","ConfigName","Profile", "Url", "Name", "Action", "Index", "Snapshot") or (key == "Method" and name == "Request"):
                 preview.append("<prop name='" + key + "' hide_if_value_equals='' />")
 
         if op == "request":
@@ -177,6 +187,7 @@ def generate(folder, profiles, version, core, devices):
             for when, en_error, ru_error in [
                 ('!inWaitAsync && !inUrl.original.length', "URL is required", "Укажите URL"),
                 ('inWaitAsync && inAsyncMode', "Select start or wait", "Выберите запуск или ожидание"),
+                ('inPreviewOnly && (inAsyncMode || inWaitAsync)', "Preview only works for synchronous requests", "Выключите фоновый режим для предпросмотра"),
                 ('_cpCheckResponse && !inCheckResponseBody && !inCheckResponseCode && !inCheckResponseHeaders',
                  "Choose a response check", "Выберите проверку ответа"),
                 ('_cpCheckResponse && inCheckResponseBody && !inMatch.original.trim()', "Enter the expected text", "Укажите ожидаемый текст ответа"),
@@ -187,7 +198,8 @@ def generate(folder, profiles, version, core, devices):
                 select.append('if(' + when + '){Invalid(' + label(en_error, ru_error) + ');return;}')
             select.append("if(!inWaitAsync && inHttp3 && inHttp1){Invalid(" +
                           label("Select only one HTTP version", "Выберите одну версию HTTP") + ");return;}")
-        async_call = op in ("request", "updates", "wsopen", "wssend", "wsrecv", "wsclose", "crypt")
+        async_call = op in ("request", "updates", "wsopen", "wssend", "wsrecv", "wsclose", "crypt",
+                            "batch", "jobs", "pages", "events", "download", "diagnose", "graphql", "grpc", "listen", "monitor", "mock", "tune", "preset")
         if op == "frombrowser":
             payload.append("page:String(_result())")
         data = "JSON.stringify({" + ",".join(payload) + "})"
@@ -217,7 +229,8 @@ def generate(folder, profiles, version, core, devices):
         if op not in ("request", "wsrecv", "wssend", "wsopen"):
             code.append('if (!_cpResult.ok) { fail(_cpResult.error); }')
         if op == "request":
-            code = handlers.before() + code + handlers.after()
+            code = ['<% if (!inPreviewOnly) { %>', *handlers.before(), '<% } %>', *code,
+                    '<% if (!inPreviewOnly) { %>', *handlers.after(), '<% } %>']
         if op == "settings":
             code.extend(handlers.configure())
         if op == "frombrowser":
@@ -232,7 +245,9 @@ def generate(folder, profiles, version, core, devices):
             code.append('log("CurlPro BAS " + _cpResult.module + " · curlPro " + _cpResult.core + " · " + _cpResult.count);')
         if op == "profiles":
             code.append('log("CurlPro · " + (_cpResult.profiles || []).length);')
-        if op in ("reset", "configure"):
+        if op == "reset":
+            code.append('if(typeof _curlproCallbacks !== "undefined"){(_cpResult.cleared || []).forEach(function(i){delete _curlproCallbacks[i];});}')
+        if op == "configure":
             code.append('if(typeof _curlproCallbacks !== "undefined"){delete _curlproCallbacks[_cpResult.index];}')
         if op == "tobrowser":
             write_pref = """(function(origin,pref){
@@ -285,6 +300,8 @@ def generate(folder, profiles, version, core, devices):
                               '<% } else { %>' + assignment + '<% } %>')
             if op == "request" and key in REQUEST_OUTPUTS:
                 control = "in" + REQUEST_OUTPUTS[key]
+                if key == "Content":
+                    control += " || inPreviewOnly"
                 assignment = '<% if (' + control + ') { %>' + assignment + '<% } %>'
             if op == "request":
                 if key in ("ResultThreadId", "ThreadList"):
@@ -297,7 +314,7 @@ def generate(folder, profiles, version, core, devices):
         if op == "wssend":
             code.append('if (<%= inWsSendFailOnError %> && !_cpResult.ok) { fail(_cpResult.error); }')
         if op == "request":
-            code.extend(handlers.finish())
+            code.extend(['<% if (!inPreviewOnly) { %>', *handlers.finish(), '<% } %>'])
             code.append('if (<%= inFail %> && !_cpResult.ok) { fail(_cpResult.error); }')
             preview.append("<prop name='Status' is_variable='true' show_if='GetStatus:checked' />")
         elif op in TABS:
@@ -390,8 +407,8 @@ def generate(folder, profiles, version, core, devices):
     action("ClearHeaders", "Clear headers", "Очистить заголовки", "clearheaders",
            "Removes custom session headers.", "Удаляет добавленные заголовки сессии.")
     action("Reset", "Reset session", "Сброс", "reset",
-           "Resets the selected client, clears its cookies, proxy, headers and last response, and closes connections.",
-           "Сбрасывает выбранный клиент. Удаляет cookies, прокси, заголовки и последний ответ, закрывает соединения.")
+           "Use custom for a selective reset. A full reset also removes snapshots.",
+           "Выборочный сброс меняет только отмеченные группы. Полный удаляет и снимки. Для сброса транспорта завершите фоновые задания и WebSocket.")
     action("Profiles", "List profiles", "Список профилей", "profiles",
            "Returns the profiles built into this DLL.", "Возвращает список профилей, встроенных в DLL.",
            outputs=[("Profiles", "Profile list", "Список профилей", "_cpResult.profiles")])
@@ -511,5 +528,9 @@ def generate(folder, profiles, version, core, devices):
              "ClearHeaders SaveCookies RestoreCookies LoadCookiesFromBrowser RestoreBrowserCookies "
              "SetError Error WasError WebsocketSend WebsocketRecv ClientId Crypt Settings CheckUpdates Examples "
              "Request Configure Profiles Version WebsocketOpen WebsocketClose").split()
+    for suffix,en,ru,tip,help_ru,inputs in workspace.actions(profiles):
+        order.append(suffix)
+        action(suffix,en,ru,suffix.lower(),tip,help_ru,inputs,
+               [("Result","Result","Результат","_cpResult.value")])
     actions.sort(key=lambda item: order.index(item["name"].removeprefix("CurlPro_")))
     return actions, localize

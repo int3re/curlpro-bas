@@ -3,7 +3,17 @@
 [![CI](https://github.com/int3re/curlpro-bas/actions/workflows/module.yml/badge.svg)](https://github.com/int3re/curlpro-bas/actions/workflows/module.yml)
 [Скачать модуль](https://github.com/int3re/curlpro-bas/releases/latest) · [Ядро curlPro](https://github.com/int3re/curlpro)
 
-CurlPro 1.11 — нативный модуль BAS для Windows x64. Ядро [curlPro](https://github.com/int3re/curlpro) и его профили встроены в DLL. Для работы достаточно BAS. Установка Go, Python и Node.js требуется только разработчикам.
+CurlPro 1.12 — нативный модуль BAS для Windows x64. Ядро [curlPro](https://github.com/int3re/curlpro) и его профили встроены в DLL. Для работы достаточно BAS. Установка Go, Python и Node.js требуется только разработчикам.
+
+В модуле 47 действий. См. [карту 50 функций версии 1.12](WORKSPACE.md) с примерами и ограничениями.
+
+### Начало работы
+
+- **HTTP-клиенты → Переименовать** присваивает клиенту имя в текущем потоке. Каждый поток BAS располагает собственными клиентами с индексами 0–15. Настройки относятся к HTTP-клиенту CurlPro. Конфигурация окна Chromium в BAS остаётся прежней.
+- **Изменить настройки** меняет только отмеченные параметры. Выберите **Для клиента**, **На один запрос** или **Сохранить и применить**. В последнем случае добавьте **Вернуть** после группы запросов. Чтобы отредактировать значение как выражение, нажмите **Вручную**.
+- **Сброс → Выборочно** открывает 26 переключателей. Выберите клиента и нужные группы. Например, можно убрать заголовки и очистить статистику, сохранив последний ответ.
+- В **GET-запрос** или **POST-запрос** задайте URL в режиме `string` как `https://example.com/items/[[ID]]`. Для вычислений выберите `expression` и введите `[[BASE_URL]] + "/items/" + encodeURIComponent(String([[ID]]))`. Параметры запроса можно добавить в таблице. Флажок **Предпросмотр без отправки** вернёт описание запроса в переменную тела ответа.
+- **Трафик и статистика → Запустить** создаёт локальную ссылку. Её можно открыть в браузере или из панели HTTP кнопкой **Обзор**, когда клиент отправит следующий запрос. Включайте сбор тел только для нужной проверки и остановите монитор после неё.
 
 ## Установка
 
@@ -241,6 +251,9 @@ npm ci --prefix tests --ignore-scripts --no-audit --no-fund
 node tests/editor.cjs
 node tests/form_controls.cjs
 node tests/form_builder.cjs
+python -m pip install playwright==1.62.0
+python tests/workspace_ui.py
+python tests/dashboard_ui.py
 node tests/form_groups.cjs
 node tests/bas.cjs CurlPro-Integration
 .\tests\installer.ps1
@@ -252,7 +265,7 @@ CI проверяет экспортированные функции DLL чер
 
 1. Установите собранный ZIP в BAS. Для генерации проекта используйте `node tests/bas.cjs CurlPro-Integration`. При необходимости после имени проекта укажите путь к пустому XML-проекту BAS.
 2. Установите `aiohttp` и запустите `python tests/fixture.py`. Локальный сервер слушает `127.0.0.1:18762` (HTTP) и `127.0.0.1:18763` (HTTPS для partitioned cookies и WSS для трассировки WebSocket). Тестовый проект использует имена `localhost` и `127.0.0.1`, а также локальный сертификат из `tests/certs`. Для действия **Проверить обновления** нужен доступ к GitHub.
-3. Откройте `dist/CurlPro-Integration.xml` и выполните проект один раз. В тестовом XML предусмотрено 390 блоков. В модуле 31 действие, для каждого предусмотрена проверка. Ожидаемый отчёт `dist/CurlPro-Integration.jsonl` содержит 193 записи от `start` до `finish`. Критерий успеха — `ok: true` в каждой записи.
+3. Откройте `dist/CurlPro-Integration.xml` и выполните проект один раз. В тестовом XML 498 блоков с проверками всех 47 действий. Ожидаемый отчёт `dist/CurlPro-Integration.jsonl` содержит 247 записей от `start` до `finish`. Критерий успеха — `ok: true` в каждой записи. Каждый запуск сохраняет отдельный тестовый файл размером 128 КиБ.
 
 Описание интерфейса приведено в [заголовке BAS](https://github.com/nguyendkn/BrowserAutomationStudio/blob/main/Solution/Modules/CurlWrapper/dll/moduledll.h).
 

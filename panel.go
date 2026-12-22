@@ -20,6 +20,8 @@ import (
 // This data goes only to Studio's HTTP panel. The separate debug log never
 // receives URLs, headers, request bodies, response bodies or credentials.
 type panelRow struct {
+	Dashboard                                       string
+	Times                                           [5]float64
 	Method, URL, Mime, SentHeaders, ReceivedHeaders string
 	Status, SentBytes, ReceivedBytes                int
 	SentData, ReceivedData                          []byte `json:"-"`
@@ -247,6 +249,7 @@ func exchangeRow(e cp.Exchange, info string) panelRow {
 	}
 	if response.Conn != nil {
 		conn := *response.Conn
+		row.Times[0], row.Times[1], row.Times[2] = conn.DNSMS, max(0, conn.ConnectMS-conn.DNSMS), conn.TLSMS
 		fmt.Fprintf(&headers, "Peer certificates: %d\n", len(conn.PeerCerts))
 		conn.PeerCerts = nil
 		conn.Proxy = panelURL(conn.Proxy)
@@ -254,6 +257,10 @@ func exchangeRow(e cp.Exchange, info string) panelRow {
 		fmt.Fprintf(&headers, "Connection: %s\n", data)
 	}
 	if response.Timing != nil {
+		row.Times[3] = response.Timing.WaitMS
+		if response.Timing.BodyMS != nil {
+			row.Times[4] = *response.Timing.BodyMS
+		}
 		data, _ := json.Marshal(response.Timing)
 		fmt.Fprintf(&headers, "Timing: %s\n", data)
 	}

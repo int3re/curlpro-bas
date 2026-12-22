@@ -69,10 +69,15 @@ function action(suffix, args={}, check="true", reportName=suffix) {
       values["out"+key]="VAR_"+variable;
     } else {
       const data=String(args[key]??f.value_string);
+      if(key==="FilePath" && data.includes("[[STAMP]]")){
+        const expr=data.split("[[STAMP]]").map(part=>JSON.stringify(part)).join(" + Date.now() + ");
+        params.push({id:key,type:"constr",class:"expression",data:expr});
+        values.inFilePath=expr;
+        continue;
+      }
       params.push({id:key,type:"constr",class:"string",data});
-      // Keep the BAS marker editable. Expand only this fixture's Base64
-      // output in the compiled expression, without interpreting source text.
-      values["in"+key]=key==="FormBuilder" ?
+      // Keep the exact variable reference editable in the native form.
+      values["in"+key]=["FormBuilder","Url","JobList"].includes(key) ?
         data.split("[[CURLPRO_RESULT]]").map(part=>JSON.stringify(part)).join(" + String(VAR_CURLPRO_RESULT) + ") :
         JSON.stringify(data);
     }
@@ -362,6 +367,61 @@ action("WebsocketRecv",{Timeout:3},'@WSOK && @BINARY && @FRAME === "AAEC/w=="',"
 action("WebsocketRecv",{Timeout:3},'!@WSOK && !!@ERROR',"TraceServerClose");
 action("WebsocketClose",{},"true","TraceCloseIdempotent");
 action("Reset",{},"true","TraceReset");
+// 1.12 – all tools run against isolated loopback fixtures.
+action("Manage",{ToolMode:"rename",Target:"7",Alias:"QA"},'@RESULT.alias==="QA"',"Alias");
+action("Manage",{ToolMode:"select",Target:"QA"},'@RESULT.index===7',"SelectByAlias");
+action("Mock",{ToolMode:"http"},'@RESULT.indexOf("http://127.0.0.1:")===0',"MockHttp");
+action("Get",{Url:"[[CURLPRO_RESULT]]/demo"},'@STATUS===200 && @CONTENT==="ok"',"MockReply");
+action("Mock",{ToolMode:"stop"},'@RESULT===true',"StopMockHttp");
+action("Monitor",{ToolMode:"start",MaxRows:50,MemoryMiB:4},'@RESULT.indexOf("http://127.0.0.1:")===0',"StartMonitor");
+action("Tune",{Selection:"base,query,rate",BaseAddress:base+"/",CommonQuery:"env=qa",PerSecond:100},'@RESULT.perSecond===100 && @RESULT.base==="'+base+'"',"TuneDefaults");
+action("Preset",{ToolMode:"save",ConfigName:"QA"},'@RESULT[0]==="QA"',"SaveEnvironment");
+action("Compose",{Url:"hello",QueryPairs:"id=1\nid=2\nblank=\nq=two words",DropEmpty:true,SortQuery:true},'@RESULT==="'+base+'/hello?env=qa&id=1&id=2&q=two+words"',"ComposeURL");
+action("Tune",{Selection:"query",CommonQuery:"env=push",Scope:"push"},'@RESULT.scopes===1',"PushScope");
+action("Get",{Url:"v12-pages",QueryPairs:"page=1",PathQuery:"$.env",Expected:"push",Schema:'{"required":["items"]}',MaxElapsed:5000},'@STATUS===200 && JSON.parse(@CONTENT)[0]==="push"',"JSONPathAssertion");
+action("Tune",{ToolMode:"pop"},'@RESULT.scopes===0',"PopScope");
+action("Tune",{Selection:"query",CommonQuery:"env=once",Scope:"next"},'@RESULT.next',"OnceScope");
+action("Get",{Url:"hello",PreviewOnly:true},'@STATUS===0 && JSON.parse(@CONTENT).url.indexOf("env=once")>0',"PreviewRequest");
+action("Get",{Url:"v12-pages?page=2"},'JSON.parse(@CONTENT).env==="once"',"UseOnceScope");
+action("Get",{Url:"v12-pages?page=2"},'JSON.parse(@CONTENT).env==="qa"',"RestoreScope");
+action("Document",{PathQuery:"$.items[*]"},'@RESULT[0]===2',"ReadDocument");
+action("Document",{ToolMode:"validate",Schema:'{"required":["items"]}'},'@RESULT===true',"ValidateDocument");
+action("SetHeader",{Name:"X-Test",Value:"kept"},"true","BeforeChange");
+action("Tune",{Selection:"protocol,timeout,retry",SessionProtocol:"http1",Timeout:8},'@RESULT.open',"ChangeProtocol");
+action("Get",{Url:"hello"},'@CONTENT==="kept"',"KeptHeader");
+action("Reset",{ToolMode:"custom",Selection:"headers,rate,base"},"true","PartialReset");
+action("GetStatus",{},'@STATUS===201',"KeptResponse");
+action("Manage",{ToolMode:"inspect"},'@RESULT.alias==="QA" && !@RESULT.perSecond && !@RESULT.base && @RESULT.stats.requests>0',"InspectClient");
+action("Preset",{ToolMode:"load",ConfigName:"QA"},'@RESULT[0]==="QA"',"LoadEnvironment");
+action("Get",{Url:"hello"},'@CONTENT==="default"',"ClearedHeader");
+action("Pages",{Url:"v12-pages",PathQuery:"$.items[*]"},'JSON.stringify(@RESULT)==="[1,2,3]"',"CollectPages");
+action("Batch",{Items:"hello\nv12-pages?page=1"},'@RESULT.length===2 && @RESULT[0].status===201 && @RESULT[1].success',"BatchAll");
+action("Batch",{Items:"v12-fail\nhello",ToolMode:"success"},'@RESULT.length===1 && @RESULT[0].status===201',"BatchSuccess");
+action("Jobs",{ToolMode:"all"},'@RESULT[0].status===400',"CollectRemainder");
+action("Batch",{Items:"hello\nv12-slow",ToolMode:"first"},'@RESULT[0].status===201',"WaitFirst");
+action("Jobs",{ToolMode:"list"},'@RESULT.length===1',"ListRemainder");
+action("Jobs",{ToolMode:"cancel",JobList:"[[CURLPRO_RESULT]]"},'@RESULT.length===1',"CancelRemainder");
+action("Batch",{Items:"hello",ToolMode:"start"},'@RESULT.length===1',"BatchStart");
+action("Jobs",{ToolMode:"all",JobList:"[[CURLPRO_RESULT]]"},'@RESULT[0].success',"WaitGroup");
+action("Graphql",{Url:"v12-graphql",QueryText:"query Hello($name: String!) {title(name:$name)}",Variables:'{"name":"BAS"}'},'@RESULT.data.title==="BAS"',"GraphQL");
+action("Diagnose",{Url:"v12-pages?page=1"},'@RESULT.status===200 && @RESULT.elapsedMS>=0',"FreshConnection");
+action("Events",{Url:"v12-events",EventCount:2},'@RESULT.length===2 && @RESULT[1].data==="two"',"ReadEvents");
+action("Download",{Url:"v12-file",FilePath:path.join(dist,name+"-download-[[STAMP]].bin").replace(/\\/g,"/")},'@RESULT.Bytes===131072 && @RESULT.Percent===100',"StreamFile");
+action("Mock",{ToolMode:"grpc"},'@RESULT.indexOf("http://127.0.0.1:")===0',"MockGrpc");
+action("Grpc",{Url:"[[CURLPRO_RESULT]]"},'@RESULT.code==="OK" && @RESULT.base64==="CAE="',"GrpcHealth");
+action("Mock",{ToolMode:"stop"},'@RESULT===true',"StopMockGrpc");
+action("WebsocketOpen",{Url:"ws://127.0.0.1:18762/ws",Timeout:5},'@WSOK',"ListenerOpen");
+action("Listen",{ToolMode:"start",AutoReconnect:true},'@RESULT.connected',"ListenerStart");
+action("WebsocketSend",{Body:"discard"},'@WSOK',"ListenerSendIgnored");
+action("WebsocketSend",{Body:"hello"},'@WSOK',"ListenerSend");
+action("Listen",{ToolMode:"wait",Pattern:"^hello$",WaitSeconds:3},'@RESULT.body==="hello"',"ListenerFilter");
+action("Listen",{ToolMode:"status"},'@RESULT.pending===0 && @RESULT.dropped===0',"ListenerStatus");
+action("Listen",{ToolMode:"stop"},'@RESULT===true',"ListenerStop");
+action("Monitor",{ToolMode:"stats"},'@RESULT.length>0',"LiveStats");
+action("Monitor",{ToolMode:"clear"},'@RESULT===true',"ClearHistory");
+action("Monitor",{ToolMode:"stop"},'@RESULT===true',"StopMonitor");
+action("Reset",{ToolMode:"full",Target:"all"},"true","ResetAll");
+action("Manage",{ToolMode:"list"},'@RESULT.length>=2',"ClientList");
 result("finish","true");
 lines.push("})!");
 if(tested.size!==manifest.actions.length) throw Error("Coverage incomplete");
@@ -376,7 +436,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 390) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 498) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -398,6 +458,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 193 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 247 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

@@ -9,6 +9,22 @@ from aiohttp import web
 
 
 async def handler(request):
+    if request.path == "/v12-pages":
+        page = int(request.query["page"])
+        return web.json_response({"items": [page] if page < 4 else [], "env": request.query.get("env")})
+    if request.path == "/v12-file":
+        return web.Response(body=bytes(range(256)) * 512, headers={"ETag": '"v12"'})
+    if request.path == "/v12-events":
+        return web.Response(text="id: 1\ndata: one\n\nevent: next\ndata: two\n\n",
+                            content_type="text/event-stream")
+    if request.path == "/v12-graphql":
+        document = await request.json()
+        return web.json_response({"data": {"title": document["variables"]["name"]}})
+    if request.path == "/v12-slow":
+        await asyncio.sleep(1)
+        return web.Response(text="slow")
+    if request.path == "/v12-fail":
+        return web.Response(status=400)
     if request.path == "/trace-text":
         return web.Response(text="start|" + ("A" * 140000) + "|Привет|end")
     if request.path == "/trace-binary":

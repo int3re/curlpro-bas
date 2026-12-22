@@ -10,8 +10,8 @@ const manifest = JSON.parse(read("manifest.json"));
 const dll = manifest.dll[0];
 
 assert.equal(_.VERSION, "1.3.3");
-assert.equal(manifest.actions.length, 31);
-assert.equal(new Set(manifest.actions.map(a => a.name)).size, 31);
+assert.equal(manifest.actions.length, 47);
+assert.equal(new Set(manifest.actions.map(a => a.name)).size, 47);
 assert.ok(fs.existsSync(path.join(root, dll.filename64)));
 assert.equal(manifest.name, "CurlPro");
 
@@ -145,9 +145,12 @@ for (const action of manifest.actions) {
     }})},
     Invalid: msg => assert.fail(msg),
     GetInputConstructorValue: id => {
+      if (action.name === "CurlPro_Tune" && !inputs.Selection)
+        assert(!["BaseAddress", "PerSecond", "Profile", "Proxy", "Device", "Timeout"].includes(id),
+          "Resolved unselected option " + id);
       if (values.AllCookies)
         assert(!(values.AllCookies.checked ? ["Origin","Name"] : ["CookieDomain","CookieMode"]).includes(id));
-      if (inputs.Profile === "random") assert(!["Device", "Devices"].includes(id));
+      if (inputs.Profile === "random" && values.UsePreset) assert(!["Device", "Devices"].includes(id));
       if (values.WaitAsync?.checked) {
         assert(!["Method", "Url", "Body", "Headers", "FormFields", "FormBuilder", "FilePath", "LocalAddress", "CacheMode"].includes(id),
           "Resolved request input while waiting: " + id);
@@ -263,10 +266,12 @@ for (const action of manifest.actions) {
     values.AllCookies.checked=true;
   }
   if (values.Profile) {
+    if (values.Selection) inputs.Selection = "profile";
     inputs.Profile = "random";
     vm.runInNewContext(select, editor);
-    vm.runInNewContext(script, runtime);
+    vm.runInNewContext(script.replace(/\)!\s*\n/g, ");\n"), runtime);
     delete inputs.Profile;
+    delete inputs.Selection;
   }
   if (["Get","Post","Request","WebsocketOpen","CheckUpdates"].includes(action.name.slice(8))) {
     runtime.ScriptWorker = {GetIsRecord: () => true};

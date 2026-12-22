@@ -159,6 +159,13 @@ func (v *client) doRequest(r cp.Request, c command, log *[]string) (result, erro
 	if err := makeBody(&r, c); err != nil {
 		return nil, err
 	}
+	rule, err := c.compileRule()
+	if err != nil {
+		return nil, err
+	}
+	if c.PathQuery != "" && c.responseAsBase64() {
+		return nil, errors.New("JSONPath requires a text response")
+	}
 	attempts := max(c.Attempts, 1)
 	delay := c.RetryDelay
 	var destination string
@@ -171,17 +178,21 @@ func (v *client) doRequest(r cp.Request, c command, log *[]string) (result, erro
 	}
 	r.TrackCookies = c.Rollback
 	var requestID uint64
-	if c.Panel {
+	if c.Panel || watching(v.meter) {
 		requestID = panelSequence.Add(1)
 	}
 	for attempt := 1; ; attempt++ {
 		if err := r.Ctx.Err(); err != nil {
 			return nil, err
 		}
+		if err := v.gate.wait(r.Ctx, v.config.defaults); err != nil {
+			return nil, err
+		}
+		started := time.Now()
 		var response *cp.Response
 		var err error
-		if c.Panel {
-			response, err = v.panelAttempt(c, r, requestID, attempt, studioReport)
+		if c.Panel || watching(v.meter) {
+			response, err = v.panelAttempt(c, r, requestID, attempt, v.reporter(c, requestID))
 		} else {
 			response, err = v.attempt(r, c.ContentLengthLimit)
 		}
@@ -189,6 +200,9 @@ func (v *client) doRequest(r cp.Request, c command, log *[]string) (result, erro
 		var reason string
 		if err == nil {
 			out, err = responseResult(response, c, codes)
+			if err == nil {
+				err = rule.check(out, c, started)
+			}
 			reason = fmt.Sprintf("response validation (HTTP %d)", response.Status)
 		} else {
 			// Only log the core's fixed error classification. Network errors
@@ -198,6 +212,11 @@ func (v *client) doRequest(r cp.Request, c command, log *[]string) (result, erro
 				reason += " (" + string(code) + ")"
 			}
 		}
+		status, size := 0, 0
+		if response != nil {
+			status, size = response.Status, len(response.Body)
+		}
+		v.meter.note(started, status, size, err)
 		retry := err != nil && !cp.Permanent(err)
 		if err == nil {
 			err = r.Ctx.Err()
@@ -206,7 +225,7 @@ func (v *client) doRequest(r cp.Request, c command, log *[]string) (result, erro
 			err = saveResponse(destination, response.Body)
 		}
 		if err == nil {
-			if c.Charset != "" && !c.responseAsBase64() {
+			if c.Charset != "" && !c.responseAsBase64() && c.PathQuery == "" {
 				v.lastRaw = response.Body
 			}
 			return out, nil

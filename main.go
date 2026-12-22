@@ -30,7 +30,7 @@ var threads sync.Map
 //export StartThread
 func StartThread() unsafe.Pointer {
 	p := C.malloc(1)
-	threads.Store(p, &thread{})
+	threads.Store(p, &thread{id: nextThread.Add(1)})
 	return p
 }
 
@@ -67,7 +67,7 @@ func dispatch(p unsafe.Pointer, input string, stop *C.uchar) (out result) {
 		return result{"ok": false, "error": err.Error()}
 	}
 	ctx := context.Background()
-	if stop != nil && (c.Op == "request" || c.Op == "updates" || c.Op == "wsopen" || c.Op == "wsrecv" || c.Op == "wssend") {
+	if stop != nil && (c.Op == "request" || c.Op == "updates" || c.Op == "wsopen" || c.Op == "wsrecv" || c.Op == "wssend" || isLongTool(c.Op)) {
 		if C.stopping(stop) != 0 {
 			return result{"ok": false, "error": "cancelled"}
 		}

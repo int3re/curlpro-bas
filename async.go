@@ -12,6 +12,7 @@ import (
 // Thread.run serializes all access to the job map. Workers only publish a
 // result by closing done, and never hold a BAS-owned cancellation pointer.
 type requestJob struct {
+	finished       time.Time
 	cancel         context.CancelFunc
 	done           chan struct{}
 	out            result
@@ -59,9 +60,12 @@ func (v *client) startRequest(parent context.Context, c command) (result, error)
 	// The core session supports concurrent requests. Keep result bytes,
 	// errors and conversion state separate until the user collects the job.
 	worker := &client{session: v.session, config: v.config}
+	worker.meter, worker.gate = v.meter, v.gate
+	worker.once, v.once = v.once, nil
 	c.AsyncMode = false
 	go func() {
 		defer close(job.done)
+		defer func() { job.finished = time.Now() }()
 		defer cancel()
 		defer func() {
 			if recover() != nil {

@@ -1,4 +1,22 @@
 /* Every selector stays inside this action or its own BAS command bar. */
+.cp-action .cp-bar, .cp-action .cp-kv {display:flex;align-items:center;gap:5px;margin:4px 0;flex-wrap:wrap}
+.cp-action .cp-bar:empty,.cp-action .cp-preview:empty{display:none}
+.cp-action .cp-bar,.cp-action .cp-grid,.cp-action .cp-rows,.cp-action .cp-json-tree {padding:0 12px}
+.cp-action .cp-chip {border:1px solid var(--cp-line);background:var(--cp-soft);color:var(--cp-ink);
+    padding:4px 10px;line-height:18px;border-radius:6px;cursor:pointer;text-align:left;font:12px "Segoe UI",sans-serif}
+.cp-action .cp-chip:hover,.cp-action .cp-chip:focus {border-color:var(--cp-accent);color:var(--cp-accent)}
+.cp-action .cp-chip[aria-pressed=true] {color:var(--cp-accent);border-color:var(--cp-accent);background:var(--cp-tint);font-weight:600}
+.cp-action .cp-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:5px;margin-bottom:8px}
+.cp-action .cp-grid .cp-chip[aria-pressed=true]:before {content:"✓ ";font-weight:bold}
+.cp-action .cp-total {color:var(--cp-muted);margin-right:auto}
+.cp-action .cp-kv {flex-wrap:nowrap}
+.cp-action .cp-kv input,.cp-action .cp-kv span {min-width:0;flex:1;overflow-wrap:anywhere}
+.cp-action .cp-kv input:nth-child(2){flex:2}
+.cp-action .cp-preview {display:block;padding:7px 10px;margin:4px 12px 8px;white-space:pre-wrap;
+    background:var(--cp-tint);overflow-wrap:anywhere;color:var(--cp-accent);max-height:90px;overflow:auto;border-radius:6px}
+.cp-action .cp-nest {flex:1;min-width:0;margin-left:10px}
+.cp-action .cp-json-tree {overflow:auto;max-height:310px}
+.cp-action .cp-json-tools {width:100%;clear:both}
 .cp-action {
     --cp-ink:#18374a; --cp-muted:#4f6979; --cp-accent:#007461;
     --cp-line:#cedee6; --cp-tint:#e5f6f1; --cp-soft:#f1f6f9;

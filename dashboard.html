@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CurlPro · Монитор трафика</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#dbe5ed;background:#0e151d;font:14px/1.45 "Segoe UI",sans-serif;--line:#2a3847;--f:#76e3c3;--dim:#9fb0c1;--bg:#16222e}
+header,nav,.bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap}header{padding:14px 18px;border-bottom:1px solid var(--line);background:#121c26}
+strong{font-size:19px;letter-spacing:-.6px}b,summary,.ok{color:var(--f)}small,.dim{color:var(--dim);font-size:12px}
+#live{margin-right:auto}button,select,input{font:inherit;background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:6px;min-height:32px;padding:4px 10px}
+button,select,summary{cursor:pointer}button:hover,select:hover,input:focus,button[aria-pressed=true]{border-color:#6bcebc;color:var(--f)}button:focus-visible{outline:2px solid #6bcebc}
+#stats{padding:10px 18px;border-bottom:1px solid var(--line);display:flex;gap:8px;overflow:auto}
+.metric{min-width:190px;padding:7px 12px;border-radius:7px;border:1px solid var(--line);background:var(--bg)}.metric b{display:block}
+nav{padding:12px 18px}#q{min-width:190px;flex:1}
+main{display:grid;grid-template-columns:minmax(315px,40%) minmax(0,1fr);flex:1;min-height:0;border-top:1px solid var(--line)}
+body{display:flex;height:100dvh;flex-direction:column}aside,article{overflow:auto}article{padding:16px;border-left:1px solid var(--line)}
+aside>div,aside>details>div{display:grid;grid-template-columns:30px 84px 40px minmax(0,1fr);align-items:center;border-bottom:1px solid #202f3c;padding:7px 8px;cursor:pointer}
+aside>div:hover,aside>details>div:hover,.active{background:#1d3443}.active{box-shadow:inset 3px 0 var(--f)}
+aside button{border:0;background:transparent;padding:0;min-height:24px;color:var(--dim);font-size:17px}
+summary{padding:6px 12px;background:var(--bg)}.address{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.warn,.minus{color:#ffb16c}.bad{color:#ff9191}.added{color:#90efba}
+#url{font-size:15px;overflow-wrap:anywhere;margin:0 0 10px}#head{margin-bottom:14px}#head span{margin-right:auto}
+#view{margin-top:12px}pre,.mono,#tree{font:13px/1.55 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+pre{margin:0;padding:13px;background:#101b25;border:1px solid var(--line);border-radius:7px;overflow:auto}
+details details{margin-left:16px}.tree{border-left:1px solid var(--line);padding-left:12px;font-family:Consolas,monospace;overflow-wrap:anywhere}
+#view img{max-width:100%;border-radius:5px}.timing{display:grid;grid-template-columns:85px 1fr 90px;gap:10px;margin:12px 0}
+i{background:var(--f);border-radius:3px;display:block;min-width:1px}.note{padding:25px;line-height:1.75;color:var(--dim)}.preview{background:white;color:#243242;padding:14px;border-radius:6px;overflow-wrap:anywhere}
+footer{padding:7px 16px;border-top:1px solid var(--line);color:var(--dim);font-size:12px}
+@media(max-width:820px){body{height:auto}main{display:block}aside{max-height:40vh}article{border-top:1px solid var(--line)}}
+</style>
+<header><strong>Curl<b>Pro</b></strong> <small>1.12</small><span id="live" class="dim">Подключение…</span>
+<button id="pause">Пауза</button><button id="har" title="Только метод, источник, статус, размеры и время. Без пути, параметров, заголовков и тел.">Экспорт HAR</button></header>
+<section id="stats"></section>
+<nav><input id="q" type="search" aria-label="Поиск по адресам, заголовкам и телам" placeholder="Поиск по трафику">
+<select id="method" aria-label="Метод"><option value="">Метод</option></select>
+<select id="status" aria-label="Статус"><option value="">Статус</option><option>2xx</option><option>3xx</option><option>4xx</option><option>5xx</option></select>
+<select id="host" aria-label="Сервер"><option value="">Сервер</option></select>
+<select id="thread" aria-label="Поток"><option value="">Поток</option></select>
+<select id="client" aria-label="Клиент"><option value="">Клиент</option></select>
+<button id="groups" aria-pressed="true">Группы</button><button id="fav" aria-pressed="false">★ Избранное</button><button id="clear">Сбросить фильтры</button></nav>
+<main><aside id="list"></aside><article>
+<div class="bar" id="head"><span class="dim" id="info">Выберите запрос</span><button id="pin">Зафиксировать для сравнения</button></div>
+<h2 id="url"></h2>
+<div class="bar"><button id="sent" aria-pressed="false">Отправлено</button><button id="recv" aria-pressed="true">Получено</button>
+<select id="mode" aria-label="Вид">
+<option value="raw">Исходные данные</option><option value="pretty">JSON</option><option value="tree">Дерево JSON</option>
+<option value="hex">HEX</option><option value="image">Изображение</option><option value="html">HTML без скриптов</option>
+<option value="xml">XML</option><option value="base64">Декодировать Base64</option><option value="url">Параметры формы</option>
+<option value="multipart">Multipart</option><option value="time">Время</option><option value="diff">Сравнение</option></select></div>
+<section id="view"></section></article></main>
+<footer id="foot">Локальный монитор · Только этот процесс BAS</footer>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const token=location.hash.slice(1);
+const bookmarks=new Set(), closed=new Set(),filters=["method","host","thread","client","status"];
+let rows=[],selected=0,pinned=0,sent=false,paused=false,grouped=true,favorites=false,after=0,displayed=[];
+function el(tag,parent,text,cls){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;parent.append(n);return n}
+function bytes(n){return n<1024?n+" Б":n<1048576?(n/1024).toFixed(1)+" КБ":(n/1048576).toFixed(1)+" МБ"}
+function decode(raw){return new TextDecoder().decode(Uint8Array.from(atob(raw),c=>c.charCodeAt(0)))}
+function textOf(r,side){const b=side?r.Out:r.In;return (side?r.BinaryOut:r.BinaryIn)?b:decode(b)}
+function both(r){return [r.URL,r.Request,textOf(r,true),r.Response,textOf(r,false)].join("\n")}
+function fill(k,values){
+ const s=$(k),old=s.value;while(s.options.length>1)s.remove(1);
+ for(const x of new Set(values.map(String)))s.add(new Option(x,x));s.value=old;if(s.selectedIndex<0)s.selectedIndex=0;
+}
+function metric(m){
+ const n=el("div",$("stats"),null,"metric");
+ el("b",n,"Поток "+m.thread+" · Клиент "+m.client);
+ el("small",n,m.requests+" запр.  /  "+m.errors+" ош.  /  "+m.averageMS+" мс  /  "+bytes(m.bytes));
+ const p=m.transfer;if(p)el("div",n,(p.Percent<0?"…":p.Percent+"%")+" · "+bytes(p.BytesPerSecond)+"/с · "+(p.SecondsLeft<0?"…":p.SecondsLeft+" с"));
+}
+async function load(){
+ try{
+  if(!paused){
+   let res=await fetch("/rows?after="+after,{headers:{Authorization:"Bearer "+token}});
+   if(!res.ok)throw Error();
+   const data=await res.json(),old=rows.length;
+   rows=data.first?rows.filter(r=>r.ID>=data.first).concat(data.rows):[];
+   if(data.rows.length)after=rows[rows.length-1].ID;
+   $("stats").replaceChildren();data.stats.sort((a,b)=>a.thread-b.thread||a.client-b.client).forEach(metric);
+   $("live").textContent="● Подключено · "+rows.length+" / "+data.max;
+   $("foot").textContent=bytes(data.used)+" из "+bytes(data.limit)+" · "+(data.bodies?"Тела включены. Храните ссылку в тайне.":"Без тел. Включите запись тел при запуске монитора для просмотра содержимого.");
+   if(old!==rows.length||data.rows.length||!rows.length){
+    const keep=new Set(rows.map(r=>r.ID));for(let id of bookmarks)if(!keep.has(id))bookmarks.delete(id);
+    const groups=new Set(rows.map(r=>r.Group));for(let id of closed)if(!groups.has(id))closed.delete(id);
+    if(!keep.has(pinned)){pinned=0;$("pin").textContent="Зафиксировать для сравнения"}
+    fill("method",rows.map(r=>r.Method));fill("host",rows.map(r=>r.Origin));fill("thread",rows.map(r=>r.Thread));fill("client",rows.map(r=>r.Client));
+    fill("status",["2xx","3xx","4xx","5xx",...rows.map(r=>r.Status)]);
+    list();
+   }
+  }
+ }catch(e){$("live").textContent="Нет подключения · проверьте ссылку и состояние BAS"}
+ setTimeout(load,1600)
+}
+function list(){
+ const q=$("q").value.toLowerCase(),s=$("status").value;
+ displayed=rows.filter(r=>(!favorites||bookmarks.has(r.ID))&&(!s||s===String(r.Status)||s===Math.floor(r.Status/100)+"xx")&&
+ [["method",r.Method],["host",r.Origin],["client",r.Client],["thread",r.Thread]].every(([k,v])=>!$(k).value||$(k).value===String(v))&&(!q||both(r).toLowerCase().includes(q)));
+ const node=$("list"),pos=node.scrollTop;node.replaceChildren();
+ if(!displayed.length)el("p",node,rows.length?"Нет совпадений. Измените фильтры.":"Жду запросы CurlPro. Выполните действие в BAS.", "note");
+ const changed=!displayed.some(r=>r.ID===selected);
+ if(changed)selected=displayed.length?displayed[displayed.length-1].ID:0;
+ const groups=new Map();
+ for(let r of displayed){const g=grouped?r.Group:r.ID;if(!groups.has(g))groups.set(g,[]);groups.get(g).push(r)}
+ for(let [g,items] of [...groups.entries()].reverse()){
+  let holder=node;
+  if(items.length>1){
+   holder=el("details",node);holder.open=!closed.has(g);holder.ontoggle=()=>holder.open?closed.delete(g):closed.add(g);
+   el("summary",holder,(items[0].URL.startsWith("ws")?"WebSocket":"Запрос")+" #"+g+" · "+items.length+" событий")
+  }
+  for(let r of items){
+   const line=el("div",holder,null,r.ID===selected?"active":"");
+   const b=el("button",line,bookmarks.has(r.ID)?"★":"☆");b.title="Закладка";
+   b.onclick=e=>{e.stopPropagation();bookmarks.has(r.ID)?bookmarks.delete(r.ID):bookmarks.add(r.ID);list()};
+   el("span",line,r.Method,"mono");el("span",line,r.Status||"·",r.Status>=400||r.Method.includes("ERROR")?"bad":r.Status>=300?"warn":"ok");
+   const title=el("div",line,null,"address");el("div",title,r.URL,"address").title=r.URL;
+   el("small",title,"#"+r.ID+"  ·  "+r.Thread+" / "+r.Client+"  ·  "+bytes(r.Sent+r.Received));
+   line.onclick=()=>{selected=r.ID;list();view()};
+  }
+ }
+ node.scrollTop=pos;
+ if(changed)view();
+}
+function tree(parent,value,key){
+ if(value!==null&&typeof value==="object"){
+  const n=el("details",parent,null,"tree"),keys=Object.keys(value);
+  el("summary",n,key+" · "+(Array.isArray(value)?"[ ]":"{ }")+" "+keys.length);
+  n.ontoggle=()=>{if(n.open&&n.children.length===1)for(let k of keys)tree(n,value[k],k)};
+  if(key==="$")n.open=true;
+ }else el("div",parent,key+"  "+JSON.stringify(value),"tree");
+}
+function safeHTML(parent,raw){
+ // Tokenize text and a small set of structural elements. No input attributes,
+ // active elements, external URLs, CSS or script text become live markup.
+ const allowed="p div span section b strong em i h1 h2 h3 h4 hr br ul ol li table tr td th thead tbody blockquote".split(" ");
+ const box=el("div",parent,null,"preview");let at=box;
+ for(const part of raw.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,"").split(/(<[^>]+>)/)){
+  const tag=part.match(/^<(\/?)([a-z0-9]+)\b/i);
+  if(!tag){at.append(document.createTextNode(part));continue}
+  const name=tag[2].toLowerCase();if(!allowed.includes(name))continue;
+  if(tag[1]){if(at!==box)at=at.parentNode}
+  else {const child=el(name,at);if(!["hr","br"].includes(name))at=child}
+ }
+}
+function pretty(parent,body){
+ const pre=el("pre",parent);
+ for(let s of JSON.stringify(JSON.parse(body),null,2).split(/("(?:[^"\\]|\\.)*"\s*:?|\b(?:true|false|null)\b)/g)){
+  el("span",pre,s,s.endsWith(":")?"ok":s.startsWith('"')?"warn":"");
+ }
+}
+function view(){
+ const r=rows.find(x=>x.ID===selected),v=$("view");v.replaceChildren();
+ $("url").textContent=r?r.URL:"";$("info").textContent=r?"#"+r.ID+" · "+r.Method+" · "+new Date(r.At).toLocaleTimeString()+" · Поток "+r.Thread+" / "+r.Client:"Выберите запрос";
+ if(!r)return;
+ const head=sent?r.Request:r.Response,raw=sent?r.Out:r.In,body=textOf(r,sent),mode=$("mode").value;
+ if(r.MetadataOnly)el("p",v,"Тело не записано. Проверьте режим захвата и лимит истории.","warn");
+ try{
+ switch(mode){
+ case "raw":el("pre",v,head+"\n"+body);break;
+ case "pretty":pretty(v,body);break;
+ case "tree":tree(v,JSON.parse(body),"$");break;
+ case "image":{
+  const type=r.Mime.split(";")[0].toLowerCase();
+  if(!/^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(type))throw Error();
+  el("img",v).src="data:"+type+";base64,"+raw;break}
+ case "html":safeHTML(v,body);break;
+ case "hex":{
+  const data=atob(raw),p=el("pre",v),next=el("button",v,"Ещё 4 КиБ");let offset=0;
+  next.onclick=()=>{const end=Math.min(offset+4096,data.length);let out="";
+   for(;offset<end;offset+=16){let s=data.slice(offset,offset+16);
+   out+=offset.toString(16).padStart(8,"0")+"  "+Array.from(s,c=>c.charCodeAt(0).toString(16).padStart(2,"0")).join(" ").padEnd(47)+"  "+s.replace(/[^\x20-\x7e]/g,".")+"\n"}
+   p.append(document.createTextNode(out));next.hidden=offset>=data.length};next.click();break}
+ case "xml":{
+   if(/<!DOCTYPE/i.test(body))throw Error();
+   let xml=new DOMParser().parseFromString(body,"application/xml");if(xml.querySelector("parsererror"))throw Error();
+   el("pre",v,new XMLSerializer().serializeToString(xml).replace(/></g,">\n<"));break}
+ case "base64":el("pre",v,decode(body.trim()));break;
+ case "url":for(let [k,x] of new URLSearchParams(body))el("pre",v,k+" = "+x);break;
+ case "multipart":{
+   let m=head.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i);if(!m)throw Error();
+   for(let part of decode(raw).split("--"+(m[1]||m[2])).slice(1,-1))el("pre",v,part.trim());break}
+ case "time":{
+   const total=r.Times.reduce((a,b)=>a+b,0);
+   ["DNS","TCP / туннель","TLS","Ожидание","Загрузка"].forEach((n,i)=>{const line=el("div",v,null,"timing");el("span",line,n);el("i",line).style.width=(r.Times[i]*100/(total||1))+"%";el("span",line,r.Times[i].toFixed(2)+" мс")});
+   if(!total)el("p",v,"Для этой строки замеры недоступны.","dim");break}
+ case "diff":{
+   let a=rows.find(x=>x.ID===pinned);
+   if(!a){el("p",v,"Зафиксируйте первую строку и выберите вторую.");break}
+   const x=both(a).split("\n"),y=both(r).split("\n"),p=el("pre",v);
+   for(let i=0;i<Math.max(x.length,y.length);i++)if(x[i]!==y[i]){
+     if(x[i]!=null)el("div",p,"− "+x[i],"minus");if(y[i]!=null)el("div",p,"+ "+y[i],"added")}
+   if(!p.childNodes.length)p.textContent="Различий нет";break}
+ }
+ }catch(e){el("p",v,"Данные не соответствуют выбранному формату. Откройте исходные данные или HEX.","warn")}
+}
+function exportHar(){
+ const entries=displayed.filter(r=>r.Status>0&&/^https?:/.test(r.Origin)).map(r=>{
+  const [dns,connect,tls,wait,receive]=r.Times;
+  return {startedDateTime:new Date(r.At-r.Times.reduce((a,b)=>a+b,0)).toISOString(),time:dns+connect+tls+wait+receive,
+   request:{method:r.Method,url:r.Origin+"/",httpVersion:"",cookies:[],headers:[],queryString:[],headersSize:-1,bodySize:r.Sent},
+   response:{status:r.Status,statusText:"",httpVersion:"",cookies:[],headers:[],content:{size:r.Received,mimeType:r.Mime.split(";")[0]},redirectURL:"",headersSize:-1,bodySize:r.Received},
+   cache:{},timings:{send:0,wait,receive,dns,connect:connect+tls,ssl:tls}}
+ });
+ return {log:{version:"1.2",creator:{name:"CurlPro BAS",version:"1.12"},entries}}
+}
+$("har").onclick=()=>{let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(exportHar(),null,2)],{type:"application/json"}));a.download="curlpro.har";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+$("pin").onclick=()=>{pinned=pinned===selected?0:selected;$("pin").textContent=pinned?"Снять фиксацию #"+pinned:"Зафиксировать для сравнения";view()};
+$("pause").onclick=()=>{paused=!paused;$("pause").textContent=paused?"Продолжить":"Пауза"};
+$("fav").onclick=()=>{favorites=!favorites;$("fav").setAttribute("aria-pressed",favorites);list()};
+$("groups").onclick=()=>{grouped=!grouped;$("groups").setAttribute("aria-pressed",grouped);list()};
+$("clear").onclick=()=>{for(let k of filters)$(k).value="";$("q").value="";favorites=false;$("fav").setAttribute("aria-pressed",false);list()};
+for(let k of filters)$(k).onchange=list;
+let searchTimer;$("q").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(list,180)};
+$("mode").onchange=view;
+for(let k of ["sent","recv"])$(k).onclick=()=>{sent=k==="sent";$("sent").setAttribute("aria-pressed",sent);$("recv").setAttribute("aria-pressed",!sent);view()};
+load();
+</script></html>

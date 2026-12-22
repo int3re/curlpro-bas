@@ -12,6 +12,11 @@ import (
 )
 
 func (v *client) disconnect() {
+	if v.stream != nil {
+		v.stream.shutdown()
+		v.stream = nil
+	}
+	v.socketConfig = command{}
 	if v.socket != nil {
 		_ = v.socket.Close(1000, "")
 		v.socket = nil
@@ -67,8 +72,8 @@ func (v *client) websocket(ctx context.Context, c command) (result, error) {
 		options := cp.WebSocketOptions{Context: ctx, Timeout: d,
 			ConnectTimeout: time.Duration(c.ConnectTimeout) * time.Second, MaxMessageSize: int64(c.MaxMessageSize) << 20,
 			Headers: headers, Subprotocols: optionList(c.Subprotocols), Proxy: &proxy}
-		if c.Panel {
-			options.OnTrace = socketPanel(c.URL, v.config.Profile, c.panelClient, studioReport)
+		if c.Panel || watching(v.meter) {
+			options.OnTrace = socketPanel(c.URL, v.config.Profile, c.panelClient, v.reporter(c, panelSequence.Add(1)))
 			options.TraceBodyLimit = v.responseLimit(0)
 		}
 		ws, err := v.session.DialWebSocket(c.URL, options)
@@ -77,9 +82,16 @@ func (v *client) websocket(ctx context.Context, c command) (result, error) {
 		}
 		v.disconnect()
 		v.socket = ws
+		v.socketConfig = c
 		return result{}, nil
 	}
 	ws := v.socket
+	if v.stream != nil {
+		if c.Op == "wsrecv" {
+			return v.stream.receive(ctx, command{Timeout: c.Timeout})
+		}
+		ws = v.stream.current()
+	}
 	if ws == nil {
 		return nil, errors.New("open a WebSocket first")
 	}

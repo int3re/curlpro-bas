@@ -1,0 +1,107 @@
+"""Render built BAS interfaces in Chrome with the same template engine as BAS."""
+import json
+import os
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / "dist/CurlPro"
+NODE = ROOT / "tests/node_modules"
+MANIFEST = json.loads((MODULE / "manifest.json").read_text(encoding="utf-8"))
+ENGINE = os.environ.get("BAS_UNDERSCORE")
+
+# Only stub the native form constructors. All behavior under test comes from
+# the generated interface, including timers after a saved block was reopened.
+RENDER = r"""({template,localize,values})=>{
+    window.tr=s=>localize[s].ru;
+    window.control=f=>{
+        const div=$("<div>").addClass("input-group");
+        $("<label>").addClass("input-group-addon").text(f.description||f.title).appendTo(div);
+        const box=$(f.use_textarea?"<textarea>":"<input>").attr("id",f.id).appendTo(div);
+        if(typeof f.checked==="boolean"){
+            box.attr("type","checkbox");
+            if(f.checked)box.attr("checked","checked");
+        }else{
+            let v=values[f.id]??f.value_string??f.value_number??f.default_variable??"";
+            if(f.use_textarea)box.text(v);else box.attr("value",v);
+        }
+        for(const v of f.variants||[])$("<a>").addClass("variant")
+            .attr({"data-result":f.id,"data-variant":v}).appendTo(div);
+        $("<span>").attr("data-selector-id",f.id).text(f.default_selector||"string").appendTo(div);
+        return div[0].outerHTML;
+    };
+    $("body").empty();
+    for(let id of ["input_constructor","variable_constructor","checkbox","checkbox_inline","back","block_start","block_end"]){
+        $("<script>").attr({type:"text/template",id}).text(/^(back|block_)/.test(id)?"":"<%=control(obj)%>").appendTo("body");
+    }
+    $("body").append(_.template(template)({}));
+}"""
+
+
+def test_forms():
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel=os.environ.get("TEST_BROWSER", "chrome"))
+        page = browser.new_page(viewport={"width": 900, "height": 640})
+        page.set_default_timeout(4000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_script_tag(path=str(Path(ENGINE).with_name("jquery-2.1.3.min.js")
+                                     if ENGINE else NODE / "jquery/dist/jquery.min.js"))
+        page.add_script_tag(path=str(ENGINE or NODE / "underscore/underscore-min.js"))
+
+        def render(name, **values):
+            a = next(a for a in MANIFEST["actions"] if a["name"] == "CurlPro_" + name)
+            page.evaluate(RENDER, dict(template=(MODULE / a["interface"]).read_text(encoding="utf-8"),
+                                       localize=MANIFEST["localize"], values=values))
+            page.wait_for_selector(".cp-chip")
+            assert not errors, errors
+
+        def chip(text):
+            page.get_by_role("button", name=text, exact=True).first.click()
+
+        render("Reset")
+        expect(page.locator(".cp-grid")).to_be_hidden()
+        chip("Выборочно")
+        chip("Заголовки")
+        expect(page.locator("#Selection")).to_have_value("headers")
+        chip("Выбрать всё")
+        assert len(page.locator("#Selection").input_value().split(",")) == 26
+        chip("Снять всё")
+        expect(page.locator("#Selection")).to_have_value("")
+        render("Tune", Selection="rate,base")
+        expect(page.locator("#PerMinute")).to_be_visible()
+        expect(page.locator("#Timeout")).to_be_hidden()
+        chip("Тайм-аут")
+        expect(page.locator("#Timeout")).to_be_visible()
+        chip("На один запрос")
+        expect(page.locator("#Scope")).to_have_value("next")
+        chip("Вернуть")
+        expect(page.locator("#Timeout")).to_be_hidden()
+        render("Compose", Url="https://example.test/a?z=3#end", QueryPairs="x=2\nx=1")
+        page.check("#SortQuery")
+        expect(page.locator(".cp-preview")).to_have_text("https://example.test/a?x=2&x=1&z=3#end")
+        chip("+ Параметр")
+        inputs = page.locator(".cp-rows input")
+        inputs.nth(4).fill("a")
+        inputs.nth(5).fill("hello !")
+        expect(page.locator(".cp-preview")).to_have_text("https://example.test/a?a=hello+%21&x=2&x=1&z=3#end")
+        expect(page.locator("#QueryPairs")).to_have_value("x=2\nx=1\na=hello !")
+        render("Document", Document='{"test":1}')
+        chip("Дерево JSON")
+        value = page.locator(".cp-json-tree input").first
+        value.fill("2")
+        value.blur()
+        chip("В одну строку")
+        expect(page.locator("#Document")).to_have_value('{"test":2}')
+        render("Monitor")
+        expect(page.locator("#MemoryMiB")).to_be_hidden()
+        chip("Запустить")
+        expect(page.locator("#MemoryMiB")).to_be_visible()
+        assert not errors, errors
+        browser.close()
+    print("BAS workspace form controls and saved values passed in Chrome")
+
+
+if __name__ == "__main__":
+    test_forms()

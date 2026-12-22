@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import options
+import workspace
 from menu import toolbar
 
 from builder_layout import builder_script
@@ -25,7 +26,9 @@ CHECKS = set(REQUEST_OUTPUTS.values()) | INLINE | options.CHECKS | set("""
     ExecuteCallback DefaultHeaders UseChromeHints DebugMode DebugOnlyErrors DebugIgnoreConnectionErrors
     DebugToLog UseKeepAlive SetClientIndex WsSendFailOnError
 """.split())
+CHECKS.update(workspace.FLAGS)
 NUMBERS = {
+    **workspace.NUMERIC,
     **options.NUMBERS,
     "ConnectTimeout": 3600, "ResponseTimeout": 3600, "Attempts": 10, "RetryDelay": 60000,
     "ContentLengthLimit": 64 * 1024 * 1024, "DebugCharLimit": 10000,
@@ -92,6 +95,8 @@ def arrange(name, op, fields, label, build):
             if key not in remaining:
                 continue
             field = remaining.pop(key)
+            if "ToolMode" in fields or key in ("QueryPairs", "PathQuery", "Schema", "Document", "Variables"):
+                field = f'<div class="clearfix cp-field" data-cp-key="{key}">{field}</div>'
             # BAS checkbox_inline ignores visible_if_checked, unlike checkbox.
             if key in INLINE and VISIBLE.get(key) in fields:
                 field = f'<span data-visible-if-checked="{VISIBLE[key]}">{field}</span>'
@@ -190,6 +195,10 @@ def arrange(name, op, fields, label, build):
         rows.append(f'<div data-cp-wait-only class="text-muted" style="margin:5px 15px"><%= {wait_hint} %></div>')
         rows.append('<div data-cp-send-only class="clearfix">')
         pair("Method", "Url", 4)
+        begin("Query", "URL parameters and preview", "Параметры URL и предпросмотр")
+        place("QueryPairs")
+        flags("DropEmpty SortQuery RawQuery PreviewOnly")
+        end()
         rows.append('</div>')
         flags("Http3 Http1 UseProxy Follow UseCookies UseHeaders UseGlobalCallbacks")
         rows.append('<div data-cp-send-only class="clearfix">')
@@ -213,6 +222,9 @@ def arrange(name, op, fields, label, build):
         rows.append('</div>')
         place("Content Charset ContentLengthLimit GetAllRedirectHeaders HeadersJson")
         place("FinalUrl Proto Error")
+        begin("Json", "JSONPath and validation", "JSONPath и проверка ответа")
+        place("PathQuery Expected Schema MaxElapsed")
+        end()
         rows.append('<div data-cp-send-only class="clearfix">')
         place("CheckMatch")
         rows.append('<span data-visible-if-checked="CheckMatch">')
@@ -260,6 +272,25 @@ def arrange(name, op, fields, label, build):
         place("DefaultHeaders UseChromeHints")
         rows.append('</div>')
         place("Profile CustomPreset")
+        begin("Defaults", "Base URL and rate", "Базовый URL и скорость")
+        place("BaseAddress CommonQuery")
+        pair("PerSecond","PerMinute")
+        end()
+    if "ToolMode" in fields:
+        place("ToolMode")
+    if op in ("tune","reset","preset"):
+        place("Target ConfigName Scope")
+    if "Selection" in fields:
+        rows.append('<div data-cp-choice></div>')
+        place("Selection")
+    if op=="tune":
+        for key in workspace.TUNE_KEYS.values():
+            rows.append('<div class="clearfix" data-cp-option-keys="'+key+'">')
+            place(key)
+            rows.append('</div>')
+    if op=="compose":
+        place("Url QueryPairs")
+        flags("DropEmpty SortQuery RawQuery")
     if op == "content":
         place("ParseJson Content Charset")
     if op == "frombrowser":
@@ -338,6 +369,10 @@ def arrange(name, op, fields, label, build):
         rows.append(form_script("form_editor.js", "{name:" + json.dumps(name) + ",headerHint:" + hint + "}"))
     if "Profile" in fields:
         rows.append(form_script("form_profiles.js", json.dumps(name)))
+    if "ToolMode" in fields or op in ("compose","request","graphql","grpc","pages","events","download","diagnose"):
+        rows.append(form_script("workspace.js",json.dumps(dict(name=name,op=op,
+            labels=workspace.RESET_KEYS if op=="reset" else workspace.TUNE_LABELS if op=="tune" else {},
+            groups=workspace.TUNE_KEYS if op=="tune" else {}),ensure_ascii=False)))
     if op == "crypt":
         rows.append(form_script("form_groups.js", json.dumps(name)))
     if "FormBuilder" in fields:

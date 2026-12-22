@@ -36,6 +36,7 @@ var profiles = sync.OnceValues(func() ([]string, error) {
 })
 
 type command struct {
+	toolFields
 	browserCookieFields
 	randomProfile         bool
 	Panel                 bool
@@ -65,6 +66,8 @@ type command struct {
 type result map[string]any
 
 type thread struct {
+	id      uint64
+	presets map[string]command
 	mu      sync.Mutex
 	closed  bool
 	index   int
@@ -72,6 +75,7 @@ type thread struct {
 }
 
 type client struct {
+	clientTools
 	jobs       map[int]*requestJob
 	nextJob    int
 	lastRaw    []byte
@@ -87,12 +91,20 @@ type client struct {
 func (t *thread) close() {
 	for _, v := range t.clients {
 		if v != nil {
+			stopDashboard(v.meter)
+			v.stopServices()
+			if v.meter != nil {
+				live.Delete(v.meter)
+			}
 			v.close()
 		}
 	}
 }
 
 func (v *client) close() {
+	if v.once != nil {
+		v.once.close()
+	}
 	v.stopRequests()
 	v.disconnect()
 	if v.session != nil {
@@ -102,9 +114,16 @@ func (v *client) close() {
 	v.last = nil
 	v.lastRaw = nil
 	v.message = ""
+	v.custom = nil
+	v.lastBase64 = false
+	v.once = nil
+	v.stack = nil
 }
 
 func (v *client) configure(c command) error {
+	if err := c.defaults.validate(); err != nil {
+		return err
+	}
 	if err := prepareSettings(&c); err != nil {
 		return err
 	}
@@ -150,6 +169,8 @@ func (v *client) configure(c command) error {
 	c.ProfileFilePath = ""
 	v.config = command{randomProfile: c.randomProfile, settingsFields: c.settingsFields, Profile: c.Profile, Timeout: c.Timeout, Redirects: c.Redirects, Proxy: c.Proxy, ResponseTimeout: c.ResponseTimeout,
 		DefaultHeaders: c.DefaultHeaders, MaxRedirects: c.MaxRedirects, ConnectTimeout: c.ConnectTimeout, Limit: c.Limit}
+	v.config.defaults = c.defaults
+	v.gate = &pace{}
 	return nil
 }
 
@@ -180,13 +201,14 @@ func (t *thread) run(ctx context.Context, c command) (result, error) {
 	case "crypt":
 		return transformResult(c)
 	}
-	if t.clients[t.index] == nil {
-		t.clients[t.index] = &client{}
+	v := t.slot(t.index)
+	c.threadID = t.id
+	if c.Op == "manage" || c.Op == "preset" || c.Op == "reset" {
+		return t.manage(c)
 	}
-	v := t.clients[t.index]
 	started := time.Now()
 	out, err := v.execute(ctx, c)
-	if err == nil && (c.Op == "settings" || c.Op == "configure" || c.Op == "reset") {
+	if err == nil && (c.Op == "settings" || c.Op == "configure") {
 		out["index"] = t.index
 	}
 	if c.Op == "request" && !c.AsyncMode && !c.WaitAsync {
@@ -206,9 +228,20 @@ func (t *thread) run(ctx context.Context, c command) (result, error) {
 func (v *client) execute(ctx context.Context, c command) (result, error) {
 	switch c.Op {
 	case "reset":
-		v.close()
-		v.config = command{}
-		return result{}, nil
+		return v.reset(c)
+	case "tune":
+		return v.tune(c)
+	case "compose":
+		address, err := compose(v.config.defaults, c)
+		return result{"value": address}, err
+	case "document":
+		return v.document(c)
+	case "jobs":
+		return v.jobsAction(ctx, c)
+	case "monitor":
+		return v.monitor(c)
+	case "mock":
+		return v.mockAction(c)
 	case "configure", "settings":
 		if err := v.configure(c); err != nil {
 			return nil, err
@@ -248,16 +281,28 @@ func (v *client) execute(ctx context.Context, c command) (result, error) {
 				return nil, errors.New("invalid HTTP header")
 			}
 			v.session.SetHeader(c.Name, c.Value)
+			v.remember(c.Name, c.Value, false)
 		}
 		for k, value := range headers {
 			v.session.SetHeader(k, value)
+			v.remember(k, value, false)
 		}
 		for _, k := range suppress {
 			v.session.SuppressHeader(k)
+			v.remember(k, "", true)
 		}
 	case "clearheaders":
 		v.session.ResetHeaders()
+		v.custom = nil
+	case "batch", "pages", "download", "diagnose", "events", "graphql", "grpc", "listen":
+		return v.extended(ctx, c)
 	case "request":
+		if c.PreviewOnly {
+			if c.AsyncMode || c.WaitAsync {
+				return nil, errors.New("preview cannot start or collect a background request")
+			}
+			return v.request(ctx, c)
+		}
 		if c.WaitAsync && c.AsyncMode {
 			return nil, errors.New("choose start or wait, not both")
 		}
@@ -329,6 +374,33 @@ func validHeader(k, v string) bool {
 }
 
 func (t *client) request(ctx context.Context, c command) (result, error) {
+	if t.once != nil {
+		x := t.once
+		if c.PreviewOnly {
+			return x.request(ctx, c)
+		}
+		t.once = nil
+		defer x.close()
+		out, err := x.request(ctx, c)
+		t.lastRaw = x.lastRaw
+		return out, err
+	}
+	address, err := compose(t.config.defaults, c)
+	if err != nil {
+		return nil, err
+	}
+	c.URL = address
+	if c.PreviewOnly {
+		return t.preview(ctx, c)
+	}
+	r, err := t.prepareRequest(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return t.sendRequest(*r, c)
+}
+
+func (t *client) prepareRequest(ctx context.Context, c command) (*cp.Request, error) {
 	// A non-nil empty override also clears a proxy set at session creation.
 	proxy := t.config.Proxy
 	r := cp.Request{Method: strings.ToUpper(strings.TrimSpace(c.Method)), URL: c.URL, Ctx: ctx, Protocol: c.Protocol, Proxy: &proxy}
@@ -374,7 +446,7 @@ func (t *client) request(ctx context.Context, c command) (result, error) {
 	if c.Attempts > 1 && t.config.CoreRetries > 0 {
 		r.Retry = &cp.RetryPolicy{}
 	}
-	return t.sendRequest(r, c)
+	return &r, nil
 }
 
 var releasePattern = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.0$`)

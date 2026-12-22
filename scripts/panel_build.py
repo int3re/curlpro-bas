@@ -79,7 +79,7 @@ def build(source, target):
             dll = "Qt5Core"
             if re.search(r"(?:@|\?\?[01])(" + widgets + r")@@", name):
                 dll = "Qt5Widgets"
-            elif re.search(r"(?:@|\?\?[01])(QGuiApplication|QClipboard|QTextCursor|QTextDocument|QTextOption)@@", name):
+            elif re.search(r"(?:@|\?\?[01])(QGuiApplication|QDesktopServices|QClipboard|QTextCursor|QTextDocument|QTextOption)@@", name):
                 dll = "Qt5Gui"
             exports[dll].add(name)
         libs = []

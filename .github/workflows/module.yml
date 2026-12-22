@@ -82,6 +82,14 @@ jobs:
           node tests/form_builder.cjs
           if ($LASTEXITCODE) { exit 1 }
           node tests/bas.cjs CurlPro-Integration
+      - name: Test interactive forms and the packaged monitor in Chrome
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.62.0
+          if ($LASTEXITCODE) { exit 1 }
+          python tests/workspace_ui.py
+          if ($LASTEXITCODE) { exit 1 }
+          python tests/dashboard_ui.py
       - name: Test installer in a temporary directory
         if: steps.plan.outputs.build == 'true'
         run: ./tests/installer.ps1
