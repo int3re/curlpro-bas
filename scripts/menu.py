@@ -1,6 +1,7 @@
 """Offline information shown by the toolbox, independent of the worker thread."""
 from html import escape
 import json
+import re
 from pathlib import Path
 
 TABS = {
@@ -10,6 +11,26 @@ TABS = {
     "updates": ("Updates", "Обновления"),
 }
 REPO = "https://github.com/int3re/curlpro-bas"
+
+
+def catalog(profiles):
+    """Sort version components numerically, preserving platform and channel."""
+    def key(name):
+        m = re.fullmatch(r"([^-]+)-(\d+(?:\.\d+)*)-(.+)", name)
+        if not m:
+            return (name, "", (0,))
+        family, version, platform = m.groups()
+        parts = tuple(map(int, version.split(".")))
+        return (family, platform, parts)
+
+    ordered = sorted(profiles, key=lambda n: key(n)[2], reverse=True)
+    ordered.sort(key=lambda n: key(n)[:2])
+    latest = {}
+    for name in ordered:
+        family, platform, _ = key(name)
+        if platform:
+            latest.setdefault((family, platform), name)
+    return ordered, list(latest.values())
 
 
 def toolbar(name, op, label, build, script):
@@ -56,7 +77,7 @@ def toolbar(name, op, label, build, script):
             (tr("GET request", "GET-запрос"), tr("Paste into the URL field and enable Save body.", "Вставьте в поле URL и отметьте «Тело ответа»."), "https://example.com/"),
             (tr("POST with JSON", "POST с JSON"), tr("Set Content-Type to application/json. Paste into the text editor.", "Выберите application/json и вставьте в поле «Текст»."), '{"message":"Hello","id":1}'),
             (tr("Request headers", "Заголовки запроса"), tr("Paste into the headers editor.", "Вставьте в редактор заголовков."), "Accept: application/json\nAccept-Language: ru"),
-            (tr("Custom settings", "Пользовательские настройки"), tr("Paste into Settings → Custom settings.", "Вставьте в «Настройки» → «Пользовательские настройки»."), '{"Timeout":45,"MaxRedirects":5,"UseKeepAlive":true}'),
+            (tr("Custom settings", "Пользовательские настройки"), tr("Paste into Settings → Use custom settings.", "Вставьте в «Настройки» → «Свои настройки JSON»."), '{"Timeout":45,"MaxRedirects":5,"UseKeepAlive":true}'),
         ]:
             rows.append(f'<details><summary>{title}</summary><p>{text}</p><div class="cp-line"><code>{escape(sample)}</code>{copy(sample)}</div></details>')
         rows.append(f'<div class="cp-line"><span>{REPO}</span>{copy(REPO)}</div></div>')
@@ -78,9 +99,11 @@ def toolbar(name, op, label, build, script):
                         'data-cp-random aria-pressed="false"') +
                     '<span>' + tr("One matching profile and device per session.", "Профиль и устройство выбираются один раз на сессию.") + '</span></div>')
         rows.append('<details data-cp-picker><summary>' + tr("Select a profile", "Выбрать профиль") + f' · {len(profiles)}</summary>')
-    rows.append('<div class="cp-line">' + field("search", tr("Browser, version or system", "Браузер, версия или система")) +
+    rows.append('<div class="cp-line">' + field("search", tr("Search by browser, version or OS", "Поиск по браузеру, версии или ОС")) +
                 f'<span data-cp-count role="status">{len(profiles)}</span></div>')
     rows.append('<div class="cp-filters">')
+    rows.append(btn(tr("Latest per series", "Последние версии"), 'data-cp-latest aria-pressed="false" title="' +
+                    tr("Highest version in each installed browser and platform series", "Самая высокая версия в каждой серии браузера и ОС из установленного набора") + '"'))
     for text in ("", "Windows", "macOS", "Linux", "Android", "iOS", "iPadOS"):
         rows.append(btn(text or tr("All", "Все"), 'data-cp-platform="' + text.lower() + '" aria-pressed="' + str(not text).lower() + '"'))
     rows.append('</div><div class="cp-choices" data-cp-list></div>')
@@ -100,8 +123,22 @@ def toolbar(name, op, label, build, script):
         "default": ("Profile default", "По умолчанию"),
         "random": ("Random device", "Случайное устройство"),
         "manual": ("Manual value", "Вручную"),
+        "selected": ("Selected", "Выбран"),
+        "runtime": ("Checked at runtime", "Проверка при выполнении"),
+        "object": ("Enter a JSON object", "Нужен объект JSON"),
+        "valid": ("Valid JSON object", "Синтаксис JSON верный"),
+        "invalid": ("Check the JSON syntax", "Проверьте синтаксис JSON"),
+        "sample": ("Insert example", "Вставить пример"),
+        "preset_help": ("curlPro settings JSON. Overrides matching client settings.", "JSON настроек curlPro. Заданные здесь поля имеют приоритет."),
+        "oversize": ("Up to 64 KiB", "Допускается до 64 КиБ"),
+        "unknown": ("Unknown built-in profile", "Нет такого встроенного профиля"),
     }
-    options = dict(name=name, version=version, profiles=profiles, picker=op not in TABS)
+    ordered, latest = catalog(profiles)
+    # Keep the canonical catalog in the same order as the DLL. Only the list
+    # shown in the picker needs a different order.
+    indices = {value: i for i, value in enumerate(profiles)}
+    options = dict(name=name, version=version, profiles=profiles,
+                   order=[indices[value] for value in ordered], latest=latest, picker=op not in TABS)
     if op == "settings":
         options["devices"] = devices
     options["words"] = {key: pair[0] for key, pair in words.items()}

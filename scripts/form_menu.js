@@ -43,10 +43,13 @@
             });
         });
 
-        var platform = "", list = one("list");
+        var platform = "", list = one("list"), latest = one("latest");
+        var ordered = config.order.map(function (index) { return config.profiles[index]; });
         function fill() {
             var terms = one("search").value.trim().toLowerCase().split(/\s+/);
-            var results = config.profiles.filter(function (name) {
+            var source = latest.getAttribute("aria-pressed") === "true" ? config.latest : ordered;
+            var selected = config.picker && $(root).find("#Profile").val();
+            var results = source.filter(function (name) {
                 var value = name.toLowerCase();
                 return (!platform || value.split("-").some(function (item) {
                     return item === platform || (platform === "android" && /^android\d+$/.test(item));
@@ -61,7 +64,8 @@
                 b.type = "button";
                 b.dataset.cpName = name;
                 b.textContent = name;
-                action.textContent = label;
+                if (selected === name) b.setAttribute("aria-current", "true");
+                action.textContent = selected === name ? word("selected") : label;
                 b.appendChild(action);
                 items.appendChild(b);
             });
@@ -70,6 +74,26 @@
             list.scrollTop = 0;
         }
         one("search").oninput = fill;
+        latest.onclick = function () {
+            latest.setAttribute("aria-pressed", String(latest.getAttribute("aria-pressed") !== "true"));
+            fill();
+        };
+        one("search").addEventListener("keydown", function (e) {
+            if (e.key === "ArrowDown" && list.firstElementChild) {
+                e.preventDefault();
+                e.stopPropagation();
+                list.firstElementChild.focus();
+            }
+        });
+        list.onkeydown = function (e) {
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            e.preventDefault();
+            e.stopPropagation();
+            var row = e.target.closest("button[data-cp-name]");
+            if (!row) return;
+            var next = e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling || one("search");
+            if (next) next.focus();
+        };
         each("[data-cp-platform]", function (b) {
             b.onclick = function () {
                 platform = b.dataset.cpPlatform;
@@ -119,7 +143,9 @@
             syncRandom();
         }
         // Build the long list only when it is visible.
-        if (one("picker")) one("picker").ontoggle = function () { if (this.open) fill(); };
+        if (one("picker")) one("picker").ontoggle = function () {
+            if (this.open) { fill(); one("search").focus(); }
+        };
         else {
             if (!one('panel="profiles"').hidden) fill();
             one("search").onfocus = function () { if (!list.childElementCount) fill(); };
@@ -152,6 +178,43 @@
         if (!one("option")) return;
         var picker = root.querySelector("#CpDeviceList");
         var fields = $(root);
+        var customPreset = fields.find("#CustomPreset");
+        if (customPreset.length) {
+            var assist = $('<div class="cp-preset-assist">').insertAfter(customPreset.closest("[data-preserve-id]").length ?
+                customPreset.closest("[data-preserve-id]") : customPreset.closest(".input-group"));
+            $("<small>").text(word("preset_help")).appendTo(assist);
+            var status = $('<output aria-live="polite">').appendTo(assist);
+            var example = $('<button type="button" class="cp-chip">').text(word("sample")).appendTo(assist);
+            function dynamicPreset() {
+                return fields.find('[data-selector-id="CustomPreset"]').text().trim() === "expression" ||
+                    /\[\[|\{\{/.test(customPreset.val());
+            }
+            function checkPreset() {
+                var src = customPreset.val().trim(), message = "", invalid = false;
+                assist.prop("hidden", !fields.find("#CustomPresetEnabled").is(":checked"));
+                example.prop("hidden", !!src || dynamicPreset());
+                if (dynamicPreset()) message = "runtime";
+                else if (src) {
+                    try {
+                        var value = JSON.parse(src);
+                        var profileKey = value && Object.keys(value).find(function (key) { return key.toLowerCase() === "profile"; });
+                        if (new Blob([src]).size > 65536) message = "oversize";
+                        else if (!value || Array.isArray(value) || typeof value !== "object") message = "object";
+                        else if (profileKey && value[profileKey] !== "random" && config.profiles.indexOf(value[profileKey]) < 0) message = "unknown";
+                        else message = "valid";
+                    } catch (ignore) { message = "invalid"; }
+                    invalid = message !== "valid";
+                }
+                status.text(message ? word(message) : "").attr("data-invalid", invalid ? "true" : null);
+            }
+            example.on("click", function () {
+                if (dynamicPreset() || customPreset.val().trim()) return;
+                customPreset.val('{"Timeout":45,"MaxRedirects":5,"UseKeepAlive":true}').trigger("input").trigger("change").focus();
+            });
+            fields.on("input change", "#CustomPreset,#CustomPresetEnabled", checkPreset);
+            fields.on("click", 'a[data-result="CustomPreset"]', function () {window.setTimeout(checkPreset, 0);});
+            checkPreset();
+        }
         var manual = false, deviceInput = root.querySelector("[data-cp-manual]");
         function devices() {
             var profile = fields.find("#Profile").val();
@@ -202,6 +265,11 @@
                 text:(head.textContent + " " + el.dataset.cpGroup).toLowerCase()});
         });
         function opened(g) { return g.head.classList.contains("is-open"); }
+        function visibleGroups() {
+            return groups.filter(function (g) {
+                return !root.classList.contains("cp-random") || !/^Device /.test(g.el.dataset.cpGroup);
+            });
+        }
         function open(g, value) {
             if (opened(g) !== value) g.head.querySelector("input[type=checkbox]").click();
         }
@@ -209,8 +277,9 @@
             expand.setAttribute("aria-expanded", String(all));
             expand.textContent = word(all ? "collapse" : "expand");
         }
-        one("option").oninput = function () {
-            var query = this.value.trim().toLowerCase(), count = 0;
+        function filterOptions() {
+            var query = one("option").value.trim().toLowerCase(), count = 0;
+            var available = visibleGroups();
             groups.forEach(function (g) {
                 if (!searching && query) g.previous = opened(g);
                 var match = !query || g.text.indexOf(query) !== -1;
@@ -221,23 +290,28 @@
                     if (hit) match = true;
                 });
                 g.el.hidden = !match;
-                if (match) count++;
+                if (match && available.indexOf(g) >= 0) count++;
                 if (query || searching) open(g, query ? match : g.previous);
             });
             searching = !!query;
             one("empty").hidden = count > 0;
             expand.hidden = searching;
-            expandLabel(groups.every(opened));
-        };
+            expandLabel(available.every(opened));
+        }
+        one("option").oninput = filterOptions;
+        fields.on("input change", "#Profile,#UsePreset", filterOptions);
         expand.onclick = function () {
-            var all = !groups.every(opened);
-            groups.forEach(function (g) { open(g, all); });
+            var available = visibleGroups(), all = !available.every(opened);
+            available.forEach(function (g) { open(g, all); });
             expandLabel(all);
         };
         groups.forEach(function (g) {
-            g.head.addEventListener("click", function () {
-                window.setTimeout(function () { expandLabel(groups.every(opened)); }, 0);
-            });
+            function resize() {
+                g.el.classList.toggle("cp-open", opened(g));
+                expandLabel(visibleGroups().every(opened));
+            }
+            new MutationObserver(resize).observe(g.head, {attributes:true, attributeFilter:["class"]});
+            resize();
         });
     }, 0);
 })

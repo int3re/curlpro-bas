@@ -80,7 +80,8 @@ def generate(folder, profiles, version, core, devices):
                     default = '(typeof _GobalModel!=="undefined" && !!(_GobalModel.attributes && _GobalModel.attributes.isedit))'
                 options = "id:" + js(key) + ",title:" + label(english, russian) + ",checked:" + default + visible(key)
                 options += field_help(op, key, label(english, russian), label)
-                widget = "checkbox_inline" if key in INLINE else "checkbox"
+                inline = key in INLINE and (key != "DefaultHeaders" or op == "settings")
+                widget = "checkbox_inline" if inline else "checkbox"
                 fields[key] = "<%= _.template($('#" + widget + "').html())({" + options + "}) %>"
                 if key not in ("WaitAsync", "InheritLimits"):
                     select.append('var ' + var + ' = $("#' + key + '").is(":checked");')
@@ -140,6 +141,8 @@ def generate(folder, profiles, version, core, devices):
                 read = 'inCacheEnabled ? ' + read + ' : {original:""}'
             if key in ("Device", "Devices") and op=="settings":
                 read = '$("#UsePreset").is(":checked") && inProfile.updated === \'"random"\' ? {original:""} : ' + read
+            if op == "settings" and key == "CustomPreset":
+                read = 'inCustomPresetEnabled ? ' + read + ' : {original:""}'
             if op == "frombrowser":
                 enabled = "!inAllCookies" if key in ("Origin", "Name") else "inAllCookies"
                 read = '(' + enabled + ') ? ' + read + ' : {original:""}'
@@ -355,7 +358,7 @@ def generate(folder, profiles, version, core, devices):
             ("MaxRedirects", "Maximum redirects (1–100)", "Максимум перенаправлений (1–100)", "20", []),
             ("ConnectTimeout", "Connection timeout (0 inherits total)", "Тайм-аут соединения (0 для общего)", "0", []),
             ("Limit", "Response limit in MiB (1–64)", "Лимит ответа в МиБ (1–64)", "16", []),
-            ("DefaultHeaders", "Profile headers", "Устанавливать дефолтные заголовки браузера", "true", ["true", "false"])])
+            ("DefaultHeaders", "Profile headers", "Заголовки профиля", "true", ["true", "false"])])
 
     for name, en, ru, method in (("Get", "GET", "GET-запрос", "GET"),
                                   ("Post", "POST", "POST-запрос", "POST"),

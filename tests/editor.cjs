@@ -63,6 +63,7 @@ for (const action of manifest.actions) {
     assert.equal(old[key].checked, true);
   }
   if (values.SaveOutputs && !values.Profile) {
+    assert.match(form, /data-cp-latest/);
     assert.equal((form.match(/data-cp-tab="/g) || []).length, 4);
     assert.match(form, /data-cp-search/);
     assert.match(form, /data-cp-update/);
@@ -146,6 +147,8 @@ for (const action of manifest.actions) {
     }})},
     Invalid: msg => assert.fail(msg),
     GetInputConstructorValue: id => {
+      if (values.CustomPresetEnabled && !values.CustomPresetEnabled.checked)
+        assert.notEqual(id, "CustomPreset", "Resolved disabled custom settings");
       if (action.name === "CurlPro_Tune" && !inputs.Selection)
         assert(!["BaseAddress", "PerSecond", "Profile", "Proxy", "Device", "Timeout"].includes(id),
           "Resolved unselected option " + id);

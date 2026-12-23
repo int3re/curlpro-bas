@@ -13,8 +13,8 @@ TARGET = field("Target","Client index or alias","Индекс или имя кл
 SCOPE = field("Scope","Apply to","Применить","client",["client","next","push"])
 SELECT = field("Selection","Selected items","Выбранные параметры")
 BASE = [field("BaseAddress","Base URL","Базовый URL"),field("CommonQuery","Shared name=value lines","Общие параметры, имя=значение"),
-        field("PerSecond","Requests per second · 0 off","Запросов в секунду · 0 выкл.","0"),
-        field("PerMinute","Requests per minute · 0 off","Запросов в минуту · 0 выкл.","0")]
+        field("PerSecond","Requests/s · 0 off","Запросов/с · 0 выкл.","0"),
+        field("PerMinute","Requests/min · 0 off","Запросов/мин · 0 выкл.","0")]
 QUERY = [field("QueryPairs","One name=value per line or JSON","Параметры, имя=значение или JSON"),
          check("DropEmpty","Skip empty values","Пропустить пустые"),
          check("SortQuery","Sort by key","Сортировать"),

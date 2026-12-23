@@ -131,7 +131,7 @@
         element(heading, "th").style.width = "42px";
         var rows = element(grid, "tbody");
         var bar = element(area, "div", "bar");
-        bar.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap";
+        bar.style.cssText = "display:flex;align-items:center;flex-wrap:wrap";
         var add = button(bar, "add", "+ " + config.insert, function () { append(false); });
         var addFile = advanced && button(bar, "addFile", "+ " + config.insertFile, function () { append(true); });
         var toggle = button(bar, "toggle", config.source, function () {
@@ -192,8 +192,8 @@
         }
 
         function fileInputs(parent, item) {
-            var meta = element(parent, "div");
-            meta.style.cssText = "display:flex;gap:4px;margin-bottom:4px";
+            var meta = element(parent, "div", "meta");
+            meta.style.cssText = "display:flex;margin-bottom:4px";
             edit(meta, "filename", config.filename, item.filename, function (value) {
                 item.filename = value;
                 write();

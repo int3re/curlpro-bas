@@ -19,12 +19,12 @@ MODES = (
 # The heading and switch widgets are views of Action. BAS still persists exactly one
 # operation and can restore old projects without newly introduced helper fields.
 def crypto_fields(remaining, label):
-    rows = ['<div role="group" style="display:flex;flex-wrap:wrap;gap:4px;margin:5px 15px 9px">']
+    rows = ['<div role="group" class="cp-navigation">']
     for group, en, ru in GROUPS:
         rows.append(f'<button type="button" class="btn btn-default btn-sm" aria-pressed="false" '
                     f'data-cp-operation="{group}"><%= {label(en, ru)} %></button>')
     rows.append('</div>')
-    rows.append('<div style="display:flex;flex-wrap:wrap;clear:both;gap:5px 18px;margin:0 15px">')
+    rows.append('<div class="cp-body-switch">')
     for mode, en, ru in MODES:
         rows.append(f'<span class="nice-form-group" style="--nf-input-size:14px;margin-top:5px" hidden><input type="radio" name="CpCryptoMode" '
                     f'id="CpCrypto{mode}" data-cp-mode="{mode}">'

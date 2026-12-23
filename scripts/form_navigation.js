@@ -70,7 +70,8 @@
         });
         nav.hidden = false;
         // Make saved rules discoverable while keeping a new request short.
-        [["Query","QueryPairs DropEmpty SortQuery RawQuery PreviewOnly"],
+        [["RequestHeaders","Headers"], ["SaveFile","FilePath"],
+         ["Query","QueryPairs DropEmpty SortQuery RawQuery PreviewOnly"],
          ["Json","PathQuery Expected Schema MaxElapsed MaxElapsed_number"]].forEach(function (entry) {
             var toggle=root.querySelector("#Cp"+entry[0]+"Check");
             if (!toggle) return;
@@ -89,7 +90,13 @@
                 return active;
             }
             $(fields).on("input change",mark);
-            if (mark() && !header.classList.contains("is-open")) toggle.click();
+            function reveal() {
+                if (!mark()) return false;
+                if (!header.classList.contains("is-open")) toggle.click();
+                return true;
+            }
+            // BAS may restore fields after the template timer has fired.
+            if (!reveal()) window.setTimeout(reveal, 150);
         });
         show(root.querySelector("#WaitAsync").checked ? "Async" : "Main");
         root.setAttribute("data-cp-ready", "");

@@ -54,12 +54,55 @@ def test_forms():
             a = next(a for a in MANIFEST["actions"] if a["name"] == "CurlPro_" + name)
             page.evaluate(RENDER, dict(template=(MODULE / a["interface"]).read_text(encoding="utf-8"),
                                        localize=MANIFEST["localize"], values=values))
-            page.wait_for_selector(".cp-chip")
+            page.wait_for_selector("[data-cp-ready]" if name in ("Settings", "Profiles") else ".cp-chip")
             assert not errors, errors
 
         def chip(text):
             page.get_by_role("button", name=text, exact=True).first.click()
 
+        page.set_viewport_size({"width": 744, "height": 466})
+        render("Profiles")
+        search = page.locator("[data-cp-search]")
+        search.fill("brave windows")
+        items = page.locator("[data-cp-list] button")
+        assert items.count() > 1
+        versions = [item.get_attribute("data-cp-name") for item in items.all()]
+        numbers = [tuple(map(int, key.split("-")[1].split("."))) for key in versions]
+        assert numbers == sorted(numbers, reverse=True)
+        search.press("ArrowDown")
+        expect(items.first).to_be_focused()
+        page.keyboard.press("ArrowDown")
+        expect(items.nth(1)).to_be_focused()
+        page.keyboard.press("ArrowUp")
+        page.keyboard.press("ArrowUp")
+        expect(search).to_be_focused()
+        chip("Последние версии")
+        expect(items).to_have_count(1)
+        expect(items.first).to_have_attribute("data-cp-name", versions[0])
+        chip("Android")
+        expect(items).to_have_count(0)
+        search.fill("okhttp")
+        assert items.count() > 0
+        assert all("android" in b.get_attribute("data-cp-name") for b in items.all())
+        render("Settings")
+        assist = page.locator(".cp-preset-assist")
+        expect(assist).to_be_hidden()
+        page.check("#CustomPresetEnabled")
+        chip("Вставить пример")
+        custom = page.locator("#CustomPreset")
+        assert json.loads(custom.input_value())["Timeout"] == 45
+        expect(assist.locator("output")).to_contain_text("верный")
+        expect(assist.locator("button")).to_be_hidden()
+        for value, hint in [('{"Profile":"missing"}', "Нет такого"), ("[]", "объект JSON"),
+                            ("{", "синтаксис JSON"), (json.dumps({"x":"я"*33000}, ensure_ascii=False), "64 КиБ")]:
+            custom.fill(value)
+            expect(assist.locator("output[data-invalid]")).to_contain_text(hint)
+        custom.fill("[[SETTINGS]]")
+        expect(assist.locator("output")).to_contain_text("при выполнении")
+        page.uncheck("#CustomPresetEnabled")
+        expect(assist).to_be_hidden()
+        expect(custom).to_have_value("[[SETTINGS]]")
+        page.set_viewport_size({"width": 900, "height": 640})
         render("Reset")
         expect(page.locator(".cp-grid")).to_be_hidden()
         chip("Выборочно")
@@ -96,6 +139,9 @@ def test_forms():
         inputs.nth(5).fill("hello !")
         expect(page.locator(".cp-preview")).to_have_text("https://example.test/a?a=hello+%21&x=2&x=1&z=3#end")
         expect(page.locator("#QueryPairs")).to_have_value("x=2\nx=1\na=hello !")
+        inputs.nth(4).fill("a=b")
+        expect(inputs.nth(4)).to_have_value("a")
+        expect(page.locator("#QueryPairs")).to_have_value("x=2\nx=1\na=hello !")
         expect(page.locator("#QueryPairs")).to_be_hidden()
         chip("Текст / JSON")
         expect(page.locator(".cp-rows")).to_be_hidden()
@@ -113,6 +159,10 @@ def test_forms():
         expect(page.locator("#Schema")).to_be_visible()
         chip("Дерево JSON")
         value = page.locator(".cp-json-tree input").first
+        value.fill("9007199254740993")
+        value.blur()
+        expect(page.locator("#Document")).to_have_value('{"test":1}')
+        expect(value).to_have_value("1")
         value.fill("2")
         value.blur()
         chip("В одну строку")

@@ -356,4 +356,19 @@ function navigation(root, action) {
   assert.equal(header["cp-configured"],true);
   assert.equal(clicks,1);
 }
+for (const [section, key] of [["RequestHeaders","Headers"],["SaveFile","FilePath"]]) {
+  for (const value of ["", "saved"]) {
+    const header = {classList:{contains:()=>false, toggle:(k,v)=>{header[k]=v;}}};
+    let clicks = 0;
+    const fields = {["#Cp"+section+"Check"]:{closest:()=>header, click:()=>clicks++},
+      ["#"+key]:new Control(value), "#WaitAsync":new Control()};
+    navigation({querySelector:s=>fields[s],querySelectorAll:()=>[]},
+               {querySelector:()=>({querySelectorAll:()=>[]})});
+    assert.equal(clicks,value?1:0);
+    assert.equal(header["cp-configured"],!!value);
+    fields["#"+key].val("edited").trigger("input");
+    assert.equal(header["cp-configured"],true);
+    assert.equal(clicks,value?1:0);
+  }
+}
 console.log("BAS form controls passed including request navigation and output destinations.");

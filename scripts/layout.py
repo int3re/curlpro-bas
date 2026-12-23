@@ -18,7 +18,7 @@ INLINE = set("""
     ContentNotEmpty ContentAsJson CheckResponseCode NotContainsCode CheckResponseBody
     NotContainsBodyText CheckResponseHeaders NotContainsHeadersText Fail Rollback
     LogRetryErrors EnableDelay LogAddThreadSuccess LogAddThreadError
-    UsePreset CustomPresetEnabled DebugModeInput DebugModeResult
+    UsePreset CustomPresetEnabled DefaultHeaders UseChromeHints DebugModeInput DebugModeResult
     DropEmpty SortQuery RawQuery PreviewOnly
 """.split())
 CHECKS = set(REQUEST_OUTPUTS.values()) | INLINE | options.CHECKS | set("""
@@ -130,7 +130,7 @@ def arrange(name, op, fields, label, build):
         rows.append("<%= _.template($('#block_end').html())() %>")
 
     def pair(left, right, width=6):
-        percent = {4: 34, 5: 40, 6: 50}[width]
+        percent = {4: 38, 5: 40, 6: 50}[width]
         rows.append(f'<div class="row cp-pair" style="clear:both;margin:0 0 5px"><div class="col-xs-{width}" style="width:{percent}%">')
         place(left)
         rows.append(f'</div><div class="col-xs-{12-width}" style="width:{100-percent}%">')
@@ -147,7 +147,7 @@ def arrange(name, op, fields, label, build):
         # The original BAS checkbox continues to hold old projects' negation bit.
         rows.append(ROW)
         place(enabled)
-        rows.append(f'<div data-visible-if-checked="{enabled}"><div style="display:flex;gap:15px">')
+        rows.append(f'<div data-visible-if-checked="{enabled}"><div style="display:flex;flex-wrap:wrap">')
         rows.append('<span hidden>')
         place(negative)
         rows.append('</span>')
@@ -206,13 +206,16 @@ def arrange(name, op, fields, label, build):
         paste_error = label("Check the URL, method and command format. Use a literal URL and JSON options for fetch.",
                             "Проверьте URL, метод и формат команды. Для fetch укажите URL строкой и параметры в JSON.")
         rows.append(f'<div class="text-danger col-xs-12" data-cp-paste-error role="status" hidden><%= {paste_error} %></div>')
-        rows.append('<div class="cp-editor-caption"><%= ' + label("Request headers", "Заголовки запроса") + ' %></div>')
+        begin("RequestHeaders", "Request headers", "Заголовки запроса")
         place("Headers")
+        end()
         body()
         rows.append('<div data-cp-limit>')
         pair("ConnectTimeout", "ResponseTimeout")
         rows.append('</div>')
+        begin("SaveFile", "Save response to file", "Сохранить ответ в файл")
         place("FilePath")
+        end()
         rows.append('</div>')
         end()
         begin("Save", "Response", "Ответ", True)
@@ -238,7 +241,7 @@ def arrange(name, op, fields, label, build):
         begin("Errors", "On failure", "При ошибке", True)
         flags("Fail Rollback")
         rows.append('<div data-cp-send-only class="clearfix">')
-        pair("Attempts", "ActionName", 5)
+        pair("Attempts", "ActionName")
         flags("LogRetryErrors EnableDelay")
         place("DelayPow RetryDelay")
         rows.append('</div>')
@@ -270,7 +273,7 @@ def arrange(name, op, fields, label, build):
     if op == "settings":
         flags("UsePreset CustomPresetEnabled")
         rows.append('<div class="clearfix" style="margin-left:10px" data-visible-if-checked="UsePreset">')
-        place("DefaultHeaders UseChromeHints")
+        flags("DefaultHeaders UseChromeHints")
         rows.append('</div>')
         place("Profile CustomPreset")
         rows.append('<div class="clearfix" data-cp-group="Defaults BaseAddress CommonQuery PerSecond PerMinute">')
@@ -395,6 +398,7 @@ def arrange(name, op, fields, label, build):
         rows.append(builder_script(name, label, form_script))
     if op == "request" or "LogOnly" in fields:
         rows.append(form_script("form_navigation.js", json.dumps(name)))
+    rows.append(form_script("form_layout.js", json.dumps(name)))
     return rows
 
 
@@ -416,7 +420,7 @@ def preferences(name, fields, label):
         return []
 
     config = dict(name=name, checks=checks, numbers=numbers, variables=variables, choices=allowed, editors=editors)
-    rows = [f'<div id="CpDefaults{name}" style="display:flex;flex-wrap:wrap;clear:both;gap:5px 16px;margin:0 15px 12px">']
+    rows = [f'<div id="CpDefaults{name}" style="display:flex;flex-wrap:wrap;clear:both;margin:0 15px 12px">']
     for action, en, ru, hint_en, hint_ru in [
         ("save", "Save as default settings", "Сохранить как настройки по умолчанию",
          "Reuse switches, limits, supported choices and output variable names for new actions. No request data or credentials are stored.",

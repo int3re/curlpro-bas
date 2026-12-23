@@ -180,6 +180,9 @@ class ModuleTests(unittest.TestCase):
             menu, _ = json.JSONDecoder().raw_decode(source[start:])
             self.assertEqual(menu["version"], data["module"])
             self.assertEqual(menu["profiles"], profiles)
+            self.assertEqual(sorted(menu["order"]), list(range(len(profiles))))
+            self.assertTrue(set(menu["latest"]).issubset(profiles))
+            self.assertEqual(len(set(menu["latest"])), len(menu["latest"]))
             self.assertEqual('data-cp-random aria-pressed' in source, menu["picker"])
             if not menu["picker"]:
                 self.assertIn(f'<strong>{data["core"]}</strong>', source)

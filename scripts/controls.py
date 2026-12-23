@@ -28,9 +28,9 @@ def extend(op, inputs, outputs):
         fields.append(check("LogOnly", "Show in BAS log instead of saving", "Показать в журнале BAS без записи в переменную"))
     if op == "settings":
         fields.extend([
-            check("UsePreset", "Use a browser preset", "Использовать пресет для имитации браузера", True),
-            check("CustomPresetEnabled", "Use custom settings", "Использовать пользовательские настройки"),
-            check("UseChromeHints", "Send requested Chrome Client Hints", "Отправлять запрошенные Chrome Client Hints", True),
+            check("UsePreset", "Use a browser preset", "Встроенный профиль", True),
+            check("CustomPresetEnabled", "Use custom settings", "Свои настройки JSON"),
+            check("UseChromeHints", "Send requested Chrome Client Hints", "Chrome Client Hints по запросу", True),
             field("CustomPreset", "Custom settings (JSON)", "Пользовательские настройки (JSON)"),
             field("ClientCert", "Client certificate (PEM)", "Клиентский сертификат (PEM)"),
             field("ClientKey", "Path to a local key (PEM)", "Путь к локальному ключу (PEM)"),

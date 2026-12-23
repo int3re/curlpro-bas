@@ -185,8 +185,19 @@
             function row(k,v){
                 var line=make("div","cp-kv").appendTo(rows);
                 [k,v].forEach(function(x,i){
-                    $("<input>").attr({type:"text",placeholder:i?t("Value","Значение"):t("Key","Имя"),autocomplete:"off"})
-                        .addClass("form-control input-sm").val(x).on("input",sync).appendTo(line);
+                    var caption=i?t("Value","Значение"):t("Key","Имя");
+                    $("<input>").attr({type:"text",placeholder:caption,"aria-label":caption,autocomplete:"off"})
+                        .addClass("form-control input-sm").val(x).on("input",function(){
+                            if(!i && this.value.indexOf("=")!==-1){
+                                this.value=x;
+                                this.setCustomValidity(t("Use JSON for keys containing =","Для имён со знаком = используйте JSON"));
+                                this.reportValidity();
+                                return;
+                            }
+                            this.setCustomValidity("");
+                            x=this.value;
+                            sync();
+                        }).appendTo(line);
                 });
                 button(line,"×",function(){line.remove();sync();}).attr("aria-label",t("Remove","Удалить"));
             }
@@ -227,14 +238,18 @@
                 field("ContentType").on("input change",usefulJSON);
                 usefulJSON();
             }
+            function parseEditable(text){
+                return JSON.parse(text,function(key,value){
+                    if(typeof value==="number"&&(!isFinite(value)||Math.abs(value)>9007199254740991))throw RangeError();
+                    return value;
+                });
+            }
             function edit(mode){
                 tree.empty();
                 if(!literal(k)){tree.text(t("Expression mode","Режим выражения"));return;}
                 var parsed;
-                try{parsed=JSON.parse(field(k).val()||"{}",function(key,value){
-                    if(typeof value==="number"&&(!isFinite(value)||Math.abs(value)>9007199254740991))throw RangeError();
-                    return value;
-                });}catch(e){tree.text(e instanceof RangeError?t("Edit large numbers in source","Для точности редактируйте большие числа в исходном тексте"):t("Invalid JSON","Проверьте синтаксис JSON"));return;}
+                try{parsed=parseEditable(field(k).val()||"{}");}
+                catch(e){tree.text(e instanceof RangeError?t("Edit large numbers in source","Для точности редактируйте большие числа в исходном тексте"):t("Invalid JSON","Проверьте синтаксис JSON"));return;}
                 if(mode!=="tree"){write(k,JSON.stringify(parsed,null,mode==="pretty"?2:0));return;}
                 function save(){write(k,JSON.stringify(parsed,null,2));}
                 function render(parent,obj,depth){
@@ -248,7 +263,19 @@
                         }else{
                             make("span","",key).appendTo(line);
                             $("<input>").attr("type","text").addClass("form-control input-sm").val(JSON.stringify(x)).appendTo(line).on("change",function(){
-                                try{obj[key]=JSON.parse(this.value);save();}catch(e){this.value=JSON.stringify(obj[key]);}
+                                try{
+                                    obj[key]=parseEditable(this.value);
+                                    save();
+                                    if(obj[key]!==null&&typeof obj[key]==="object")edit("tree");
+                                }catch(e){
+                                    this.value=JSON.stringify(obj[key]);
+                                    this.setCustomValidity(e instanceof RangeError?
+                                        t("Edit large numbers in source","Для точности редактируйте большие числа в исходном тексте"):
+                                        t("Invalid JSON","Проверьте синтаксис JSON"));
+                                    this.reportValidity();
+                                }
+                            }).on("input",function(){
+                                this.setCustomValidity("");
                             });
                         }
                         button(line,"×",function(){if(Array.isArray(obj))obj.splice(+key,1);else delete obj[key];save();edit("tree");});
