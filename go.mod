@@ -3,7 +3,7 @@ module github.com/int3re/curlpro-bas
 go 1.27.0
 
 require (
-	github.com/curlpro/curlpro v0.42.2
+	github.com/curlpro/curlpro v0.42.3
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/theory/jsonpath v0.20.0
 	golang.org/x/crypto v0.57.0
@@ -23,4 +23,4 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace github.com/curlpro/curlpro => github.com/int3re/curlpro v0.42.2
+replace github.com/curlpro/curlpro => github.com/int3re/curlpro v0.42.3

@@ -55,6 +55,14 @@ func resolveDevice(c *command) error {
 		c.randomProfile = true
 	}
 	if strings.EqualFold(c.Device, "random") && strings.TrimSpace(c.Devices) == "" {
+		if c.preset != nil {
+			names := c.preset.DeviceNames()
+			if len(names) == 0 {
+				return errors.New("the imported profile has no device list")
+			}
+			c.Device = names[rand.IntN(len(names))]
+			return nil
+		}
 		p, err := cp.GetProfile(c.Profile)
 		if err != nil {
 			return err

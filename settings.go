@@ -19,6 +19,8 @@ type settingsFields struct {
 	PreferredDNS, DNSOverHTTPS, IPVersion   string
 	UseKeepAlive, UseChromeHints            *bool
 	ProfileFilePath, CustomPreset           string
+	BrowserPreset                           string
+	preset                                  *cp.Preset
 	DebugMode, DebugOnlyErrors              bool
 	DebugModeInput, DebugModeResult         *bool
 	DebugIgnoreConnectionErrors, DebugToLog bool
@@ -31,7 +33,8 @@ type settingsFields struct {
 type profileSettings struct {
 	tuningFields
 	ResponseTimeout                              int
-	Profile, IPVersion                           string
+	Profile                                      string `json:",omitempty"`
+	IPVersion                                    string
 	Timeout, ConnectTimeout, MaxRedirects, Limit int
 	DefaultHeaders, Redirects, UseKeepAlive      *bool
 	UseChromeHints                               *bool `json:",omitempty"`
@@ -65,6 +68,18 @@ func overlayPreset(c *command, data []byte) error {
 	d.DisallowUnknownFields()
 	if d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF {
 		return invalid
+	}
+	// A patch selecting a built-in by name must also work if the active
+	// private preset has the very same label.
+	if c.preset != nil {
+		var selection struct{ Profile *string }
+		if err := json.Unmarshal(data, &selection); err != nil {
+			return invalid
+		}
+		if selection.Profile != nil {
+			c.preset = nil
+			c.Device, c.Devices = "", ""
+		}
 	}
 	c.Profile, c.IPVersion, c.Timeout, c.ConnectTimeout = p.Profile, p.IPVersion, p.Timeout, p.ConnectTimeout
 	c.tuningFields, c.ResponseTimeout = p.tuningFields, p.ResponseTimeout
@@ -135,6 +150,16 @@ func prepareSettings(c *command) error {
 		}
 	}
 	c.CustomPreset = ""
+	if c.BrowserPreset != "" {
+		p, err := cp.ImportPreset([]byte(c.BrowserPreset))
+		if err != nil {
+			return err
+		}
+		if strings.EqualFold(p.Name(), "random") {
+			return errors.New("browser preset name 'random' is reserved")
+		}
+		c.Profile, c.preset, c.BrowserPreset, c.randomProfile = p.Name(), p, "", false
+	}
 	c.IPVersion = strings.TrimSpace(c.IPVersion)
 	switch c.IPVersion {
 	case "auto", "":
@@ -184,7 +209,13 @@ func newConfiguredSession(c command, o cp.Options) (*cp.Session, error) {
 	if c.UseKeepAlive != nil {
 		o.DisableKeepAlive = !*c.UseKeepAlive
 	}
-	next, err := cp.NewSession(c.Profile, o)
+	var next *cp.Session
+	var err error
+	if c.preset != nil {
+		next, err = c.preset.NewSession(o)
+	} else {
+		next, err = cp.NewSession(c.Profile, o)
+	}
 	if err != nil {
 		// Parser errors can contain the file path or a raw resolver URL.
 		if o.ClientCert != "" || o.CACert != "" || o.DNS != "" {
@@ -193,7 +224,12 @@ func newConfiguredSession(c command, o cp.Options) (*cp.Session, error) {
 		return nil, err
 	}
 	if c.ProfileFilePath != "" {
-		data, err := json.MarshalIndent(profileOf(c), "", "  ")
+		settings := profileOf(c)
+		if c.preset != nil {
+			// A private label is not a reusable catalog reference.
+			settings.Profile = ""
+		}
+		data, err := json.MarshalIndent(settings, "", "  ")
 		if err != nil || saveResponse(c.ProfileFilePath, append(data, '\n')) != nil {
 			next.Close()
 			return nil, errors.New("cannot create new profile file")

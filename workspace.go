@@ -347,6 +347,7 @@ func (v *client) tune(c command) (result, error) {
 			case "protocol":
 				cfg.SessionProtocol = c.SessionProtocol
 			case "profile":
+				cfg.preset = nil
 				cfg.Profile = c.Profile
 				cfg.Device = ""
 				cfg.Devices = ""
@@ -420,6 +421,7 @@ func (v *client) reset(c command) (result, error) {
 			cfg.TrustEnv = false
 		case "connections":
 		case "profile":
+			cfg.preset = nil
 			cfg.Profile = ""
 			cfg.Device = ""
 			cfg.Devices = ""

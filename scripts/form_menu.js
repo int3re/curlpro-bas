@@ -1,5 +1,5 @@
 // The menu is rendered in the toolbox, without a running BAS thread.
-(function (config) {
+(function (config, checkBrowserPreset) {
     window.setTimeout(function () {
         var root = document.getElementById("CpForm" + config.name);
         if (!root || root.getAttribute("data-cp-ready")) return;
@@ -129,7 +129,7 @@
             var input = $(root).find("#Profile"), preset = $(root).find("#UsePreset");
             function syncRandom() {
                 var value = input.val();
-                var active = (!preset.length || preset.is(":checked")) && value === "random";
+                var active = !root.classList.contains("cp-importing") && (!preset.length || preset.is(":checked")) && value === "random";
                 if (config.profiles.indexOf(value) !== -1) manualProfile = value;
                 random.setAttribute("aria-pressed", String(active));
                 root.classList.toggle("cp-random", active);
@@ -175,9 +175,92 @@
             } catch (ignore) { failed(); }
         };
 
-        if (!one("option")) return;
-        var picker = root.querySelector("#CpDeviceList");
         var fields = $(root);
+        var picker = root.querySelector("#CpDeviceList"), imported = null;
+        function profileDevices(p) {
+            if (p && p.devices) return p.devices.map(function (item) { return item.name; });
+            if (!config.devices) return [];
+            var base = p ? p.based_on : fields.find("#Profile").val();
+            return config.devices.groups[config.devices.index[base]] || [];
+        }
+        if (config.picker) {
+            var panel = root.querySelector(".cp-import"), output = panel.querySelector("output");
+            var enabled = fields.find("#UseBrowserPreset"), source = fields.find("#BrowserPreset");
+            var clear = panel.querySelector("[data-cp-clear]"), sample = panel.querySelector("[data-cp-sample]"), reading = 0;
+            function report(problem) {
+                output.setAttribute("data-invalid", "true");
+                output.textContent = word(problem) + (source.val() ? " · " + word("retained") : "");
+            }
+            function refresh() {
+                reading++;
+                var active = enabled.is(":checked");
+                root.classList.toggle("cp-importing", active);
+                panel.hidden = !active;
+                imported = null;
+                clear.hidden = !source.val();
+                sample.hidden = !clear.hidden;
+                if (!active) return;
+                var preview = checkBrowserPreset(source.val(), config.profiles);
+                output.removeAttribute("data-invalid");
+                if (preview.error) {
+                    if (preview.error !== "missing") output.setAttribute("data-invalid", "true");
+                    output.textContent = word(preview.error);
+                    return;
+                }
+                imported = preview.profile;
+                var count = profileDevices(imported).length;
+                output.textContent = (imported.name || "inline") +
+                    (imported.based_on ? " ← " + imported.based_on : "") +
+                    (count ? " · " + word("devices") + "\u00a0" + count : "");
+            }
+            function loadFile(files) {
+                var ticket = ++reading;
+                if (!files || files.length !== 1) return report("readError");
+                if (files[0].size > 1048576) return report("large");
+                var reader = new FileReader();
+                reader.onerror = function () { if (ticket === reading) report("readError"); };
+                reader.onload = function () {
+                    if (ticket !== reading || !document.contains(panel)) return;
+                    var value;
+                    try { value = new TextDecoder("utf-8", {fatal:true}).decode(reader.result); }
+                    catch (ignore) { return report("readError"); }
+                    var preview = checkBrowserPreset(value, config.profiles);
+                    if (preview.error) return report(preview.error);
+                    source.val(value).trigger("input").trigger("change");
+                };
+                reader.readAsArrayBuffer(files[0]);
+            }
+            panel.querySelector("[data-cp-file]").onclick = function () {
+                var file = document.createElement("input");
+                file.type = "file";
+                file.accept = ".json,application/json";
+                file.onchange = function () { if (file.files.length) loadFile(file.files); };
+                file.click();
+            };
+            panel.ondragover = function (e) { e.preventDefault(); panel.classList.add("cp-drag"); };
+            panel.ondragleave = function () { panel.classList.remove("cp-drag"); };
+            panel.ondrop = function (e) {
+                e.preventDefault();
+                panel.classList.remove("cp-drag");
+                loadFile(e.dataTransfer.files);
+            };
+            clear.onclick = function () { source.val("").trigger("input").trigger("change").focus(); };
+            sample.onclick = function () {
+                if (source.val()) return;
+                var name = fields.find("#Profile").val();
+                if (config.profiles.indexOf(name) < 0) name = fields.find("#Profile").prop("defaultValue");
+                if (config.profiles.indexOf(name) < 0) name = config.profiles[0];
+                source.val(JSON.stringify({name:"local-test", based_on:name}, null, 2)).trigger("input").trigger("change").focus();
+            };
+            source.on("input change", refresh);
+            enabled.on("change", function () {
+                refresh();
+                fields.find("#Profile").trigger("change");
+            });
+            refresh();
+            fields.find("#Profile").trigger("change");
+        }
+        if (!one("option")) return;
         var customPreset = fields.find("#CustomPreset");
         if (customPreset.length) {
             var assist = $('<div class="cp-preset-assist">').insertAfter(customPreset.closest("[data-preserve-id]").length ?
@@ -217,9 +300,7 @@
         }
         var manual = false, deviceInput = root.querySelector("[data-cp-manual]");
         function devices() {
-            var profile = fields.find("#Profile").val();
-            var data = config.devices;
-            var names = data.groups[data.index[profile]] || [];
+            var names = enabled.is(":checked") && !imported ? [] : profileDevices(imported);
             var custom = fields.find("#Devices").val().trim();
             if (custom) {
                 try {
@@ -238,7 +319,7 @@
             picker.value = manual || unknown ? "__manual" : current;
             deviceInput.hidden = !picker.parentNode.hidden && picker.value !== "__manual";
         }
-        fields.find("#Profile,#Devices,#Device").on("input change", devices);
+        fields.find("#Profile,#Devices,#Device,#BrowserPreset").on("input change", devices);
         picker.onchange = function () {
             var value = picker.value, device = fields.find("#Device");
             manual = value === "__manual";

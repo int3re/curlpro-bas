@@ -9,6 +9,12 @@ from aiohttp import web
 
 
 async def handler(request):
+    if request.path == "/preset-proof":
+        agent = request.headers.get("User-Agent", "")
+        kind = request.query.get("type")
+        expected = {"jvm": "CurlPro-Local/JVM", "desktop": "CurlPro-Local/Desktop"}
+        valid = ("Chrome/158." in agent and "Windows" in agent) if kind == "default" else agent == expected.get(kind)
+        return web.Response(text="ok" if valid else "unexpected")
     if request.path == "/v12-pages":
         page = int(request.query["page"])
         return web.json_response({"items": [page] if page < 4 else [], "env": request.query.get("env")})

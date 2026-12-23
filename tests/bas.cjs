@@ -305,7 +305,22 @@ action("Get",{Url:base+"/hello"},'@CONTENT === "default" && @STATUS === 201',"Ra
 action("Settings",{Profile:"random"},'@PROFILES.indexOf(@SELECTEDPROFILE) >= 0',"RandomSettings");
 action("Get",{Url:base+"/hello?sample=1"},'@STATUS === 201',"RandomSessionFirst");
 action("Get",{Url:base+"/hello?sample=2"},'@STATUS === 201',"RandomSessionSecond");
+const profilePath = path.join(__dirname, "../assets/profiles/okhttp-5.5-jvm.json");
+const fullProfile = fs.readFileSync(profilePath,"utf8").replace('"okhttp-5.5-jvm"', '"local-jvm"')
+  .replace('"okhttp/5.5.0"', '"CurlPro-Local/JVM"');
+action("Configure",{UseBrowserPreset:true,BrowserPreset:fullProfile},"true","FullBrowserProfile");
+action("Get",{Url:base+"/preset-proof?type=jvm"},'@CONTENT==="ok"',"FullBrowserProfileRequest");
+const exported = JSON.stringify({profile:{name:"Локальный",based_on:"chrome-158-windows",
+  headers:{user_agent:"CurlPro-Local/Desktop"}},notes:["BAS integration"]});
+action("Settings",{UseBrowserPreset:true,BrowserPreset:exported,Profile:"random"},
+  '@SELECTEDPROFILE==="Локальный"',"PrivateBrowserProfile");
+action("Get",{Url:base+"/preset-proof?type=desktop"},'@CONTENT==="ok"',"PrivateBrowserProfileRequest");
+action("Reset",{ToolMode:"connections"},"true","ReconnectBrowserProfile");
+action("Get",{Url:base+"/preset-proof?type=desktop"},'@CONTENT==="ok"',"BrowserProfileAfterReconnect");
+action("Settings",{UseBrowserPreset:true,BrowserPreset:'{"name":"Local phone","based_on":"chrome-158-android"}',
+  Device:"random"},'@SELECTEDPROFILE==="Local phone"',"PrivateBrowserDevice");
 action("Settings",{Profile:"chrome-158-windows"},'@SELECTEDPROFILE === "chrome-158-windows"',"ManualAfterRandom");
+action("Get",{Url:base+"/preset-proof?type=default"},'@CONTENT==="ok"',"BuiltInAfterBrowserProfile");
 // Bulk import uses the real browser of this isolated BAS test project.
 action("Settings",{},"true","BrowserImportSettings");
 action("Get",{Url:base+"/cookie-client"},"@STATUS === 200","ClientCookie");
@@ -436,7 +451,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 498) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 514) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -458,6 +473,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 247 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 255 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

@@ -154,6 +154,26 @@ class ModuleTests(unittest.TestCase):
         for profile in names:
             self.run_op("configure", profile=profile)
 
+    def test_private_browser_profile(self):
+        names = self.run_op("profiles")["profiles"]
+        for action in ("configure", "settings"):
+            preset = {"name": "Мой профиль", "based_on": "chrome-158-windows",
+                      "headers": {"user_agent": "CurlPro-Local/" + action}}
+            data = json.dumps({"profile": preset, "notes": ["[[LITERAL]]"]}, ensure_ascii=False)
+            reply = self.run_op(action, profile="random", browserpreset=data)
+            self.assertEqual(reply["profile"], preset["name"])
+            self.assertFalse(reply["random"])
+            self.assertEqual(self.headers()["user-agent"], "CurlPro-Local/" + action)
+            for bad in ["{}", '{"based_on":"unknown"}', data + " " * (1 << 20)]:
+                rejected = call(self.lib, self.instance, self.thread, dict(op=action, browserpreset=bad))
+                self.assertFalse(rejected["ok"])
+                self.assertNotIn("LITERAL", rejected["error"])
+            self.assertEqual(self.headers()["user-agent"], "CurlPro-Local/" + action)
+        self.assertEqual(self.run_op("profiles")["profiles"], names)
+        for path in (ROOT / "assets/profiles").glob("*.json"):
+            profile = self.run_op("configure", browserpreset=path.read_text(encoding="utf-8"))
+            self.assertEqual(profile["profile"], path.stem)
+
     def test_random_device(self):
         source = (ROOT / "dist/CurlPro/internal/CurlPro_Settings_interface.js").read_text(encoding="utf-8")
         start = source.index('{"name":"Settings","version":')

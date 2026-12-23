@@ -16,7 +16,8 @@ MORE = {
     ],
     "settings": [
         ("Type a browser, version or system to filter presets.", "Для поиска пресета введите название браузера, версию или систему."),
-        ("Custom JSON options have priority.", "Параметры из пользовательского JSON имеют приоритет."),
+        ("Imported browser profiles take priority over the Profile option in the client settings.",
+         "При импорте профиль браузера имеет приоритет над полем Profile из настроек клиента."),
         ("Persistent profiles exclude passwords and private keys.", "Постоянные профили не сохраняют пароли и закрытые ключи."),
     ],
     "setheader": [
@@ -90,6 +91,8 @@ TIPS = {
                   "Получить результат по ID. Оставьте ID пустым для самого раннего запроса."),
     "Profile": ("Filter by browser, version and OS separated by spaces.", "Для поиска введите браузер, версию и систему через пробел."),
     "UsePreset": ("Use the selected built-in profile.", "Применить выбранный встроенный профиль."),
+    "UseBrowserPreset": ("Import a curlPro profile or an export with profile and notes. Turn off to return to the catalog.",
+                         "Поддерживается профиль curlPro или экспорт с полями profile и notes. Снимите флажок для возврата к каталогу."),
     "CustomPresetEnabled": ("Show the JSON settings editor.", "Открыть редактор пользовательских параметров в JSON."),
     "DefaultHeaders": ("Apply the headers supplied by the selected profile.", "Применить заголовки выбранного профиля."),
     "Proxy": ("By default an empty field uses a direct connection.", "По умолчанию пустое поле означает прямое соединение."),

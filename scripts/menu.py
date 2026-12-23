@@ -33,6 +33,19 @@ def catalog(profiles):
     return ordered, list(latest.values())
 
 
+PRESET_CHECK = Path(__file__).with_name("browser_preset.js").read_text(encoding="utf-8").strip()
+PRESET_ERRORS = {
+    "missing": ("Choose a file or paste a profile", "Выберите файл или вставьте профиль"),
+    "large": ("Profile exceeds 1 MiB", "Размер профиля превышает 1 МиБ"),
+    "format": ("Expected a curlPro profile with tls or based_on", "Нужен профиль curlPro с tls или based_on"),
+    "badname": ("Check the profile name. The name random is reserved.", "Проверьте имя профиля. Имя random зарезервировано."),
+    "cycle": ("A profile cannot inherit itself", "Имя профиля должно отличаться от based_on"),
+    "object": ("Enter a JSON object", "Нужен объект JSON"),
+    "invalid": ("Check the JSON syntax", "Проверьте синтаксис JSON"),
+    "unknown": ("Unknown built-in profile", "Нет такого встроенного профиля"),
+}
+
+
 def toolbar(name, op, label, build, script):
     if op not in (*TABS, "settings", "configure"):
         return []
@@ -125,13 +138,14 @@ def toolbar(name, op, label, build, script):
         "manual": ("Manual value", "Вручную"),
         "selected": ("Selected", "Выбран"),
         "runtime": ("Checked at runtime", "Проверка при выполнении"),
-        "object": ("Enter a JSON object", "Нужен объект JSON"),
+        **PRESET_ERRORS,
         "valid": ("Valid JSON object", "Синтаксис JSON верный"),
-        "invalid": ("Check the JSON syntax", "Проверьте синтаксис JSON"),
         "sample": ("Insert example", "Вставить пример"),
         "preset_help": ("curlPro settings JSON. Overrides matching client settings.", "JSON настроек curlPro. Заданные здесь поля имеют приоритет."),
         "oversize": ("Up to 64 KiB", "Допускается до 64 КиБ"),
-        "unknown": ("Unknown built-in profile", "Нет такого встроенного профиля"),
+        "readError": ("Select one UTF-8 JSON file", "Выберите один файл JSON в кодировке UTF-8"),
+        "retained": ("Previous entry kept", "Сохранён прежний ввод"),
+        "devices": ("Devices", "Устройства"),
     }
     ordered, latest = catalog(profiles)
     # Keep the canonical catalog in the same order as the DLL. Only the list
@@ -145,5 +159,5 @@ def toolbar(name, op, label, build, script):
     for pair in words.values():
         label(*pair)
     data = json.dumps(options, separators=(",", ":")).replace("<", r"\u003c").replace(">", r"\u003e")
-    rows.append(script("form_menu.js", data))
+    rows.append(script("form_menu.js", data + (",\n" + PRESET_CHECK if options["picker"] else "")))
     return rows

@@ -21,7 +21,7 @@ RENDER = r"""({template,localize,values})=>{
         const box=$(f.use_textarea?"<textarea>":"<input>").attr("id",f.id).appendTo(div);
         if(typeof f.checked==="boolean"){
             box.attr("type","checkbox");
-            if(f.checked)box.attr("checked","checked");
+            if(values[f.id]??f.checked)box.attr("checked","checked");
         }else{
             let v=values[f.id]??f.value_string??f.value_number??f.default_variable??"";
             if(f.use_textarea)box.text(v);else box.attr("value",v);
@@ -54,7 +54,7 @@ def test_forms():
             a = next(a for a in MANIFEST["actions"] if a["name"] == "CurlPro_" + name)
             page.evaluate(RENDER, dict(template=(MODULE / a["interface"]).read_text(encoding="utf-8"),
                                        localize=MANIFEST["localize"], values=values))
-            page.wait_for_selector("[data-cp-ready]" if name in ("Settings", "Profiles") else ".cp-chip")
+            page.wait_for_selector("[data-cp-ready]" if name in ("Settings", "Configure", "Profiles") else ".cp-chip")
             assert not errors, errors
 
         def chip(text):
@@ -84,6 +84,54 @@ def test_forms():
         search.fill("okhttp")
         assert items.count() > 0
         assert all("android" in b.get_attribute("data-cp-name") for b in items.all())
+        for action in ("Settings", "Configure"):
+            render(action, Profile="random")
+            panel = page.locator(".cp-import")
+            expect(panel).to_be_hidden()
+            page.check("#UseBrowserPreset")
+            expect(page.locator("[data-cp-random]")).to_be_hidden()
+            expect(page.locator("#Profile")).to_be_hidden()
+            editor = panel.locator("#BrowserPreset")
+            status = panel.locator("output")
+            chip("Пример профиля")
+            expect(status).to_contain_text("local-test")
+            expect(panel.locator("[data-cp-sample]")).to_be_hidden()
+            raw = '{"profile":{"name":"Phone","based_on":"chrome-158-android"},"notes":[]}'
+            editor.fill(raw)
+            expect(status).to_contain_text("Phone ← chrome-158-android")
+            if action == "Settings":
+                assert page.locator("#CpDeviceList option").count() > 3
+            with page.expect_file_chooser() as dialog:
+                chip("Выбрать файл JSON")
+            dialog.value.set_files(dict(name="bad.json", mimeType="application/json", buffer=b"{"))
+            expect(status).to_contain_text("Сохранён прежний ввод")
+            expect(editor).to_have_value(raw)
+            sample = '{"name":"<b>Мой ПК</b>","based_on":"chrome-158-windows"}'
+            with page.expect_file_chooser() as dialog:
+                chip("Выбрать файл JSON")
+            dialog.value.set_files(dict(name="test.json", mimeType="application/json", buffer=sample.encode("utf-8-sig")))
+            expect(status).to_contain_text("<b>Мой ПК</b>")
+            expect(status.locator("b")).to_have_count(0)
+            expect(editor).to_have_value(sample)
+            page.uncheck("#UseBrowserPreset")
+            expect(panel).to_be_hidden()
+            expect(page.locator("#Profile")).to_have_value("random")
+            render(action, UseBrowserPreset=True, BrowserPreset=sample)
+            expect(status).to_contain_text("Мой ПК")
+            chip("Очистить профиль")
+            expect(editor).to_have_value("")
+            panel.evaluate("""(node, text) => {
+                const data = new DataTransfer();
+                data.items.add(new File([text], "export.json"));
+                node.dispatchEvent(new DragEvent("drop", {dataTransfer: data}));
+            }""", raw)
+            expect(editor).to_have_value(raw)
+            editor.fill('{"based_on":"none"}')
+            expect(status).to_contain_text("Нет такого")
+            editor.fill('{"name":"chrome-158-windows","based_on":"chrome-158-windows"}')
+            expect(status).to_contain_text("отличаться")
+            editor.fill("я"*524289)
+            expect(status).to_contain_text("1 МиБ")
         render("Settings")
         assist = page.locator(".cp-preset-assist")
         expect(assist).to_be_hidden()

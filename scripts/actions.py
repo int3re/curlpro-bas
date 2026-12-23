@@ -6,7 +6,7 @@ import handlers
 import presentation
 import workspace
 from options import CHECKS as CORE_CHECKS
-from menu import TABS
+from menu import PRESET_CHECK, PRESET_ERRORS, TABS
 from controls import extend
 from form_hints import MORE, field_help
 from layout import CHECKS, INLINE, NUMBERS, PAIRS, REQUEST_OUTPUTS, VISIBLE, arrange, preferences
@@ -111,12 +111,29 @@ def generate(folder, profiles, version, core, devices):
             opts += visible(key)
             if key != "Headers":
                 opts += field_help(op, key, label(english, russian), label)
-            if key in handlers.CALLBACKS or key in ("BodyMode", "Code"):
+            if key in handlers.CALLBACKS or key in ("BodyMode", "Code", "BrowserPreset"):
                 opts += ",disable_expression:true"
             if choices:
                 opts += ",variants:" + js(choices) + ",variants_are_text:true"
-            if key == "Code":
+            if key in ("Code", "BrowserPreset"):
                 opts += ",disable_type_chooser:true"
+            if key == "BrowserPreset":
+                opts += ",use_textarea:true,textarea_height:96,preserve_line_endings:true"
+                fields[key] = "<%= _.template($('#input_constructor').html())({" + opts + "}) %>"
+                # Imported JSON is data. Never pass it through the BAS variable
+                # or expression processor, even when it contains nested arrays.
+                errors = ",".join(key + ":" + label(*msg) for key, msg in PRESET_ERRORS.items())
+                select.extend([
+                    'var inBrowserPreset = inUseBrowserPreset ? this.$el.find("#BrowserPreset").val() : "";',
+                    'if (inUseBrowserPreset) {',
+                    'var checkBrowserPreset = ' + PRESET_CHECK + ';',
+                    'var issue = checkBrowserPreset(inBrowserPreset,' + js(profiles) + ').error;',
+                    'if (issue) { Invalid(({' + errors + '})[issue]); return; }',
+                    '}',
+                ])
+                args.append(r'inBrowserPreset:JSON.stringify(inBrowserPreset).replace(/[\u2028\u2029<>\[\]{}]/g,function(c){return "\\u"+("0000"+c.charCodeAt(0).toString(16)).slice(-4);})')
+                payload.append('browserpreset:(<%= inUseBrowserPreset %> ? <%= inBrowserPreset %> : "")')
+                continue
             if key in ("Body", "Headers", "Key", "Code", "FormFields", "FormBuilder", "CustomPreset", "InputValidHeaders", "Devices", "Resolve", "WsHeaders"):
                 height = 88 if key == "Body" else 72
                 if op == "setheader":
@@ -133,6 +150,8 @@ def generate(folder, profiles, version, core, devices):
             # A wait action has no outgoing request. Do not resolve stale BAS
             # resources or expressions left in the original request controls.
             read = f'GetInputConstructorValue("{key}",loader)'
+            if key == "Profile" and "UseBrowserPreset" in input_keys:
+                read = 'inUseBrowserPreset ? {original:""} : ' + read
             if op == "request" and key not in WAIT_INPUTS and key not in WAIT_HANDLERS:
                 read = 'inWaitAsync ? {original:""} : ' + read
                 if key in ("ConnectTimeout", "ResponseTimeout", "TotalTimeout", "IdleTimeout", "RedirectLimit"):

@@ -141,12 +141,15 @@ for (const action of manifest.actions) {
   const editor = {
     _, $, tr, action, DisableIfAdd: false, loader: {GetAdditionalData: () => ""},
     $el: {find: id => ({val: () => {
+      if (id === "#BrowserPreset") return inputs.BrowserPreset;
       const field = values[id.slice(1)];
       if (field.visible_if_checked && !values[field.visible_if_checked].checked) return "";
       return field.default_variable;
     }})},
     Invalid: msg => assert.fail(msg),
     GetInputConstructorValue: id => {
+      assert.notEqual(id, "BrowserPreset", "Raw profile passed through the expression processor");
+      if (values.UseBrowserPreset?.checked) assert.notEqual(id, "Profile", "Resolved hidden profile");
       if (values.CustomPresetEnabled && !values.CustomPresetEnabled.checked)
         assert.notEqual(id, "CustomPreset", "Resolved disabled custom settings");
       if (action.name === "CurlPro_Tune" && !inputs.Selection)
@@ -188,6 +191,10 @@ for (const action of manifest.actions) {
     assert.equal(lib, dll.name);
     assert.equal(dll.exportlist.find(x => x.name === fn).isasync, asyncCall);
     const input = JSON.parse(json);
+    if (values.UseBrowserPreset) {
+      assert.equal(input.browserpreset, values.UseBrowserPreset.checked ? inputs.BrowserPreset : "");
+      if (values.UseBrowserPreset.checked) assert.equal(input.profile, "");
+    }
     if (["request","updates","wsopen"].includes(input.op) && !input.waitasync)
       assert.equal(input.panel, Boolean(runtime.ScriptWorker?.GetIsRecord()));
     if (inputs.Profile === "random") assert.equal(input.profile, "random");
@@ -259,6 +266,21 @@ for (const action of manifest.actions) {
   // BAS adds ! to suspend an async call. The test callback replies synchronously.
   const source = script.replace(/\)!\s*\n/g, ");\n");
   vm.runInNewContext(source, runtime);
+  if (values.UseBrowserPreset) {
+    assert.equal(values.UseBrowserPreset.checked, false);
+    assert.equal(values.BrowserPreset.disable_expression, true);
+    values.UseBrowserPreset.checked = true;
+    for (const value of ["", "[]", "{", "{}", '{"based_on":"unknown"}', '{"based_on":"chrome-158-windows","name":"random"}']) {
+      inputs.BrowserPreset = value;
+      assert.throws(() => vm.runInNewContext(select, editor), assert.AssertionError);
+    }
+    inputs.BrowserPreset = '{"profile":{"name":"Тест","based_on":"chrome-158-windows"},"notes":["[[LITERAL]] {{LITERAL}} </script> 𐐷"]}';
+    vm.runInNewContext(select, editor);
+    assert(!script.includes("[[LITERAL]]"));
+    vm.runInNewContext(script.replace(/\)!\s*\n/g, ");\n"), runtime);
+    values.UseBrowserPreset.checked = false;
+    delete inputs.BrowserPreset;
+  }
   if (values.AllCookies) {
     assert(values.AllCookies.checked);
     assert.match(source,/save_cookies\(/);

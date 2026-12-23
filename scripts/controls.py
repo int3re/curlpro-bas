@@ -14,6 +14,11 @@ def check(key, en, ru, value=False):
 
 def extend(op, inputs, outputs):
     fields, results = list(inputs), list(outputs)
+    if op in ("configure", "settings"):
+        fields[:0] = [
+            check("UseBrowserPreset", "Import browser profile", "Импорт профиля браузера"),
+            field("BrowserPreset", "curlPro profile JSON", "JSON профиля curlPro"),
+        ]
     fields.extend(options.controls(op))
     if op in TABS or op == "settings":
         titles = {
@@ -35,7 +40,7 @@ def extend(op, inputs, outputs):
             field("ClientCert", "Client certificate (PEM)", "Клиентский сертификат (PEM)"),
             field("ClientKey", "Path to a local key (PEM)", "Путь к локальному ключу (PEM)"),
             field("CACert", "Root CA file (PEM)", "Файл корневого сертификата (PEM)"),
-            field("ProfileFilePath", "Create or load settings (.json)", "Создать или загрузить профиль .json без прокси и ключей"),
+            field("ProfileFilePath", "Create or load settings (.json)", "Создать или загрузить настройки клиента (.json)"),
             field("PreferredDNS", "Preferred DNS (IP list)", "Предпочитаемый DNS (IP через запятую)"),
             field("DNSOverHTTPS", "DNS over HTTPS", "DNS поверх HTTPS"),
             field("IPVersion", "IP version", "Версия IP", "auto", ["auto", "4", "6"]),

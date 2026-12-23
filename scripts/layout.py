@@ -18,7 +18,7 @@ INLINE = set("""
     ContentNotEmpty ContentAsJson CheckResponseCode NotContainsCode CheckResponseBody
     NotContainsBodyText CheckResponseHeaders NotContainsHeadersText Fail Rollback
     LogRetryErrors EnableDelay LogAddThreadSuccess LogAddThreadError
-    UsePreset CustomPresetEnabled DefaultHeaders UseChromeHints DebugModeInput DebugModeResult
+    UsePreset UseBrowserPreset CustomPresetEnabled DefaultHeaders UseChromeHints DebugModeInput DebugModeResult
     DropEmpty SortQuery RawQuery PreviewOnly
 """.split())
 CHECKS = set(REQUEST_OUTPUTS.values()) | INLINE | options.CHECKS | set("""
@@ -101,6 +101,8 @@ def arrange(name, op, fields, label, build):
             # BAS checkbox_inline ignores visible_if_checked, unlike checkbox.
             if key in INLINE and VISIBLE.get(key) in fields:
                 field = f'<span data-visible-if-checked="{VISIBLE[key]}">{field}</span>'
+            if key == "UsePreset":
+                field = f'<span data-cp-catalog>{field}</span>'
             if op == "request" and key in ("Follow", "TotalTimeout", "IdleTimeout", "RedirectLimit"):
                 field = f'<span data-cp-limit>{field}</span>'
             if op == "request" and key in ("Http3", "Http1", "UseProxy", "Follow", "UseCookies", "UseHeaders", "Rollback", "BeforeRequestFunctionName",
@@ -270,12 +272,30 @@ def arrange(name, op, fields, label, build):
         rows.append('</div>')
         place("Protocol Encoding")
         rows.append('</div>')
+    if op in ("configure", "settings"):
+        flags("UseBrowserPreset UsePreset CustomPresetEnabled")
+        rows.append('<div class="cp-import clearfix" hidden>')
+        rows.append('<div class="cp-import-bar"><button type="button" class="cp-chip" data-cp-file><%= ' +
+                    label("Open JSON file", "Выбрать файл JSON") + ' %></button><span><%= ' +
+                    label("Drop a curlPro file here or paste JSON below · up to 1 MiB",
+                          "Перетащите файл curlPro сюда или вставьте JSON ниже · до 1 МиБ") +
+                    ' %></span><button type="button" class="cp-chip" data-cp-sample><%= ' +
+                    label("Profile example", "Пример профиля") +
+                    ' %></button><button type="button" class="cp-chip" data-cp-clear><%= ' +
+                    label("Clear profile", "Очистить профиль") + ' %></button></div>')
+        place("BrowserPreset")
+        rows.append('<output aria-live="polite"></output><small><%= ' +
+                    label("Saved in this block. Only use public profile settings. The core validates the profile at run time.",
+                          "Профиль сохранится в блоке. Используйте только публичные настройки. При запуске ядро проверит профиль.") +
+                    ' %></small></div>')
+        rows.append('<div data-cp-catalog class="clearfix">')
+        place("Profile")
+        rows.append('</div>')
     if op == "settings":
-        flags("UsePreset CustomPresetEnabled")
-        rows.append('<div class="clearfix" style="margin-left:10px" data-visible-if-checked="UsePreset">')
+        rows.append('<div class="clearfix" data-cp-profile-options style="margin-left:10px" data-visible-if-checked="UsePreset">')
         flags("DefaultHeaders UseChromeHints")
         rows.append('</div>')
-        place("Profile CustomPreset")
+        place("CustomPreset")
         rows.append('<div class="clearfix" data-cp-group="Defaults BaseAddress CommonQuery PerSecond PerMinute">')
         begin("Defaults", "Base URL and rate", "Базовый URL и скорость")
         place("BaseAddress CommonQuery")
@@ -404,7 +424,7 @@ def arrange(name, op, fields, label, build):
 
 def preferences(name, fields, label):
     """Provide safe per-action defaults. Persist control values only from explicit lists."""
-    checks = sorted(CHECKS.intersection(fields) - {"InsecureSkipVerify", "LogOnly", "TrustEnv", "AllCookies",
+    checks = sorted(CHECKS.intersection(fields) - {"UseBrowserPreset", "InsecureSkipVerify", "LogOnly", "TrustEnv", "AllCookies",
                                                    "DisableSameSite", "DisablePreflight"})
     numbers = {key: limit for key, limit in NUMBERS.items() if key in fields}
     if name == "WebsocketRecv":
