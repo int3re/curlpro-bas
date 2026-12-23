@@ -6,6 +6,11 @@
 .cp-menu .cp-line{justify-content:space-between;margin:8px 0;overflow-wrap:anywhere}
 .cp-menu .cp-random-line{justify-content:flex-start}
 .cp-menu .cp-random-line span{color:var(--cp-muted);flex:1 1 200px}
+.cp-menu .cp-random-line input[data-cp-quick]{flex:1 1 246px;min-width:0;margin:3px 0}
+.cp-import [data-cp-summary]{margin-top:5px;font-size:12px;overflow-wrap:anywhere}
+.cp-import [data-cp-summary] summary{cursor:pointer;font-weight:600;color:var(--cp-accent)}
+.cp-import [data-cp-summary] p{margin:4px 0}
+.cp-import [data-cp-summary][hidden]{display:none!important}
 .cp-action .cp-random [data-cp-group^="Device "]{display:none!important}
 .cp-importing .cp-random-line,.cp-importing [data-cp-picker],.cp-importing [data-cp-catalog],.cp-importing [data-cp-note],.cp-import[hidden]{display:none!important}
 .cp-importing [data-cp-profile-options]{display:block!important}

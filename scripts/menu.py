@@ -33,17 +33,48 @@ def catalog(profiles):
     return ordered, list(latest.values())
 
 
-PRESET_CHECK = Path(__file__).with_name("browser_preset.js").read_text(encoding="utf-8").strip()
+def preset_checker():
+    def source(name):
+        return Path(__file__).with_name(name).read_text(encoding="utf-8").strip()
+
+    return "(function () {\n" + source("fundata.js") + "\nreturn (\n" + source("browser_preset.js") + "\n);\n})()"
+
+
+PRESET_CHECK = preset_checker()
 PRESET_ERRORS = {
     "missing": ("Choose a file or paste a profile", "Выберите файл или вставьте профиль"),
     "large": ("Profile exceeds 1 MiB", "Размер профиля превышает 1 МиБ"),
     "format": ("Expected a curlPro profile with tls or based_on", "Нужен профиль curlPro с tls или based_on"),
+    "fundataFormat": ("Check the flat Fundata export. Expected HTTP/2 and TLS 1.2–1.3.",
+                      "Проверьте формат Fundata. Нужен плоский JSON для HTTP/2 и TLS 1.2–1.3."),
+    "fundataPage": ("Copy the generated preset from section 05 of Fundata.",
+                    "Готовый пресет не найден. Нажмите «Копировать» в разделе 05 Fundata."),
+    "fundataBase": ("No compatible Chrome for Windows profile for this User-Agent.",
+                    "Для этого User-Agent нет подходящего профиля Chrome для Windows."),
+    "fundataTLS": ("Check the Fundata TLS version range, ciphers, groups, signatures and flags.",
+                   "Проверьте диапазон TLS, шифры, группы, подписи и флаги Fundata."),
+    "fundataHeaders": ("Check public headers, their order and client hints. Remove private header values.",
+                       "Проверьте заголовки, их порядок и Client Hints. Удалите приватные заголовки."),
+    "fundataH2": ("Check Fundata HTTP/2 settings, pseudo-header order, window and priority.",
+                  "Проверьте параметры HTTP/2, порядок псевдозаголовков, окно и приоритет в Fundata."),
+    "report": ("This is a connection report. Import the JSON file produced by curlPro capture. See Help.",
+               "Это отчёт о соединении. Загрузите файл JSON из curlPro capture. Инструкция в разделе «Справка»."),
     "badname": ("Check the profile name. The name random is reserved.", "Проверьте имя профиля. Имя random зарезервировано."),
     "cycle": ("A profile cannot inherit itself", "Имя профиля должно отличаться от based_on"),
     "object": ("Enter a JSON object", "Нужен объект JSON"),
     "invalid": ("Check the JSON syntax", "Проверьте синтаксис JSON"),
     "unknown": ("Unknown built-in profile", "Нет такого встроенного профиля"),
 }
+
+
+def fundata_page(profiles):
+    """Same checker as the two BAS forms, usable before upgrading a module."""
+    template = Path(__file__).with_name("fundata.html").read_text(encoding="utf-8")
+    chrome = [p for p in profiles if re.fullmatch(r"chrome-\d+-windows", p)]
+    messages = {key: pair[1] for key, pair in PRESET_ERRORS.items()}
+    return (template.replace("/*CHECKER*/", PRESET_CHECK)
+            .replace("/*PROFILES*/", json.dumps(chrome))
+            .replace("/*MESSAGES*/", json.dumps(messages, ensure_ascii=False).replace("<", r"\u003c")))
 
 
 def toolbar(name, op, label, build, script):
@@ -110,7 +141,8 @@ def toolbar(name, op, label, build, script):
         rows.append('<div class="cp-line cp-random-line">' +
                     btn('<i class="fa fa-random" aria-hidden="true"></i>' + tr("Random device", "Случайное устройство"),
                         'data-cp-random aria-pressed="false"') +
-                    '<span>' + tr("One matching profile and device per session.", "Профиль и устройство выбираются один раз на сессию.") + '</span></div>')
+                    '<span>' + tr("One matching profile and device per session.", "Профиль и устройство выбираются один раз на сессию.") + '</span>' +
+                    field("quick", tr("Paste Fundata or curlPro · Ctrl+V", "Вставьте Fundata или curlPro · Ctrl+V")) + '</div>')
         rows.append('<details data-cp-picker><summary>' + tr("Select a profile", "Выбрать профиль") + f' · {len(profiles)}</summary>')
     rows.append('<div class="cp-line">' + field("search", tr("Search by browser, version or OS", "Поиск по браузеру, версии или ОС")) +
                 f'<span data-cp-count role="status">{len(profiles)}</span></div>')
@@ -146,6 +178,8 @@ def toolbar(name, op, label, build, script):
         "readError": ("Select one UTF-8 JSON file", "Выберите один файл JSON в кодировке UTF-8"),
         "retained": ("Previous entry kept", "Сохранён прежний ввод"),
         "devices": ("Devices", "Устройства"),
+        "dynamicSkipped": ("Dynamic hints per client", "Динамических подсказок на клиент"),
+        "tlsImported": ("TLS from Fundata", "TLS из Fundata"),
     }
     ordered, latest = catalog(profiles)
     # Keep the canonical catalog in the same order as the DLL. Only the list

@@ -32,6 +32,8 @@ class Endpoint(BaseHTTPRequestHandler):
             self.send_header("Location", "/done")
         if self.path == "/set":
             self.send_header("Set-Cookie", "fruit=apple; Path=/")
+        if self.path == "/fundata":
+            self.send_header("Accept-CH", "dpr")
         self.send_header("X-Example", "ok")
         self.end_headers()
         if self.path == "/echo":
@@ -173,6 +175,20 @@ class ModuleTests(unittest.TestCase):
         for path in (ROOT / "assets/profiles").glob("*.json"):
             profile = self.run_op("configure", browserpreset=path.read_text(encoding="utf-8"))
             self.assertEqual(profile["profile"], path.stem)
+
+    def test_fundata_import(self):
+        source = (ROOT / "tests/fundata.json").read_text(encoding="utf-8")
+        for action in ("settings", "configure"):
+            p = self.run_op(action, browserpreset=source)
+            self.assertEqual(p["profile"], "chrome-159-windows-fundata")
+            res = self.get("/fundata")
+            self.assertEqual(json.loads(res["body"])["User-Agent"], "Test (Windows NT 10.0) Chrome/159.0.0.0")
+            bad = json.loads(source)
+            bad["ciphers"] = "invalid"
+            refused = call(self.lib, self.instance, self.thread, dict(op=action, browserpreset=json.dumps(bad)))
+            self.assertFalse(refused["ok"])
+            self.assertIn("ciphers", refused["error"])
+            self.assertEqual(self.headers()["user-agent"], "Test (Windows NT 10.0) Chrome/159.0.0.0")
 
     def test_random_device(self):
         source = (ROOT / "dist/CurlPro/internal/CurlPro_Settings_interface.js").read_text(encoding="utf-8")

@@ -186,8 +186,10 @@
         if (config.picker) {
             var panel = root.querySelector(".cp-import"), output = panel.querySelector("output");
             var enabled = fields.find("#UseBrowserPreset"), source = fields.find("#BrowserPreset");
+            var quick = one("quick"), summary = panel.querySelector("[data-cp-summary]");
             var clear = panel.querySelector("[data-cp-clear]"), sample = panel.querySelector("[data-cp-sample]"), reading = 0;
             function report(problem) {
+                if (!enabled.is(":checked")) return note(word(problem));
                 output.setAttribute("data-invalid", "true");
                 output.textContent = word(problem) + (source.val() ? " · " + word("retained") : "");
             }
@@ -196,6 +198,7 @@
                 var active = enabled.is(":checked");
                 root.classList.toggle("cp-importing", active);
                 panel.hidden = !active;
+                summary.hidden = true;
                 imported = null;
                 clear.hidden = !source.val();
                 sample.hidden = !clear.hidden;
@@ -208,11 +211,48 @@
                     return;
                 }
                 imported = preview.profile;
+                if (preview.converted) {
+                    if (source.val() !== preview.input) source.val(preview.input);
+                    summary.hidden = false;
+                    summary.querySelector("[data-cp-stats]").textContent =
+                        "HTTP/2 SETTINGS · " + (imported.http2.settings || []).length +
+                        "   /   WINDOW_UPDATE · " + (imported.http2.connection_window_update || 0) +
+                        "   /   Client Hints · " + Object.keys(imported.client_hints.values).length;
+                    output.textContent = "Fundata → " + imported.name + " · " + word("tlsImported") +
+                        (preview.dynamic ? " · " + word("dynamicSkipped") + " " + preview.dynamic : "");
+                    return;
+                }
                 var count = profileDevices(imported).length;
                 output.textContent = (imported.name || "inline") +
                     (imported.based_on ? " ← " + imported.based_on : "") +
                     (count ? " · " + word("devices") + "\u00a0" + count : "");
             }
+            function applyImport(value) {
+                var preview = checkBrowserPreset(value, config.profiles);
+                if (preview.error) return report(preview.error);
+                note("");
+                source.val(preview.input || value);
+                if (!enabled.is(":checked")) enabled.prop("checked", true).trigger("change");
+                source.trigger("input").trigger("change").focus();
+                source[0].scrollTop = 0;
+            }
+            // Read only a user-initiated paste into a profile control. Keep
+            // normal editing and the selected built-in profile intact.
+            fields.on("paste", "[data-cp-quick],#Profile,#BrowserPreset", function (event) {
+                var clipboard = (event.originalEvent || event).clipboardData;
+                if (!clipboard) return;
+                var value = clipboard.getData("text/plain");
+                if (this !== quick && !(/^\s*\{/.test(value) && /"httpversion"\s*:/.test(value)) &&
+                    !(/^\s*</.test(value) && value.indexOf("presetOutput") >= 0)) return;
+                event.preventDefault();
+                reading++;
+                applyImport(value);
+            });
+            quick.oninput = function () {
+                var value = quick.value;
+                quick.value = "";
+                if (value) applyImport(value);
+            };
             function loadFile(files) {
                 var ticket = ++reading;
                 if (!files || files.length !== 1) return report("readError");
@@ -224,26 +264,26 @@
                     var value;
                     try { value = new TextDecoder("utf-8", {fatal:true}).decode(reader.result); }
                     catch (ignore) { return report("readError"); }
-                    var preview = checkBrowserPreset(value, config.profiles);
-                    if (preview.error) return report(preview.error);
-                    source.val(value).trigger("input").trigger("change");
+                    applyImport(value);
                 };
                 reader.readAsArrayBuffer(files[0]);
             }
             panel.querySelector("[data-cp-file]").onclick = function () {
                 var file = document.createElement("input");
                 file.type = "file";
-                file.accept = ".json,application/json";
+                file.accept = ".json,.txt,.html,.htm,application/json,text/plain,text/html";
                 file.onchange = function () { if (file.files.length) loadFile(file.files); };
                 file.click();
             };
-            panel.ondragover = function (e) { e.preventDefault(); panel.classList.add("cp-drag"); };
-            panel.ondragleave = function () { panel.classList.remove("cp-drag"); };
-            panel.ondrop = function (e) {
+            quick.ondragover = function (e) { e.preventDefault(); };
+            quick.ondrop = panel.ondrop = function (e) {
+                if (!e.dataTransfer.files.length) return;
                 e.preventDefault();
                 panel.classList.remove("cp-drag");
                 loadFile(e.dataTransfer.files);
             };
+            panel.ondragover = function (e) { e.preventDefault(); panel.classList.add("cp-drag"); };
+            panel.ondragleave = function () { panel.classList.remove("cp-drag"); };
             clear.onclick = function () { source.val("").trigger("input").trigger("change").focus(); };
             sample.onclick = function () {
                 if (source.val()) return;

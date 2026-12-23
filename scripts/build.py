@@ -12,6 +12,7 @@ import zipfile
 import zlib
 
 from actions import DEFAULT, generate
+from menu import fundata_page
 import panel_build
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,6 +130,7 @@ def manifest(names, core, devices):
                 actions=actions, localize=localize, dll=[dll])
     (MODULE / "manifest.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     (MODULE / "icon.png").write_bytes(icon())
+    (MODULE.parent / "Fundata-to-curlPro.html").write_text(fundata_page(names), encoding="utf-8")
 
 
 def main():

@@ -60,6 +60,7 @@ VISIBLE = {
 SECTIONS = {
     "configure": [
         ("Session", "Connection settings", "Настройки соединения", "Proxy Timeout ConnectTimeout"),
+        ("Certificates", "Certificates", "Сертификаты", "CACert"),
         ("Extra", "Advanced", "Дополнительно", "Redirects MaxRedirects Limit DefaultHeaders"),
     ],
     "settings": [(group, en, ru, " ".join(row[0] for row in entries))
@@ -277,14 +278,27 @@ def arrange(name, op, fields, label, build):
         rows.append('<div class="cp-import clearfix" hidden>')
         rows.append('<div class="cp-import-bar"><button type="button" class="cp-chip" data-cp-file><%= ' +
                     label("Open JSON file", "Выбрать файл JSON") + ' %></button><span><%= ' +
-                    label("Drop a curlPro file here or paste JSON below · up to 1 MiB",
-                          "Перетащите файл curlPro сюда или вставьте JSON ниже · до 1 МиБ") +
+                    label("Fundata · copy section 05 or drop saved HTML · up to 1 MiB",
+                          "Fundata · скопируйте блок 05 или перетащите HTML · до 1 МиБ") +
                     ' %></span><button type="button" class="cp-chip" data-cp-sample><%= ' +
                     label("Profile example", "Пример профиля") +
                     ' %></button><button type="button" class="cp-chip" data-cp-clear><%= ' +
                     label("Clear profile", "Очистить профиль") + ' %></button></div>')
         place("BrowserPreset")
-        rows.append('<output aria-live="polite"></output><small><%= ' +
+        rows.append('<output aria-live="polite"></output>')
+        rows.append('<details data-cp-summary hidden><summary><%= ' +
+                    label("How Fundata fields are applied", "Какие поля Fundata применились") +
+                    ' %></summary><p data-cp-stats></p>')
+        for en, ru in [
+            ("http_headers and sec_fetch_mode_header_order set public headers and their order for navigation and Fetch.",
+             "http_headers и sec_fetch_mode_header_order задают публичные заголовки и их порядок при переходе и Fetch."),
+            ("http2_settings sets the initial HTTP/2 parameters. Window, priority, pseudo-header order and split_cookies come from the export.",
+             "http2_settings задаёт начальные параметры HTTP/2. Окно, приоритет, порядок псевдозаголовков и разделение Cookie берутся из файла."),
+            ("TLS settings are imported directly. Dynamic hints are drawn once per HTTP client. Hashes describe the source connection.",
+             "Параметры TLS применяются из файла. Динамические подсказки выбираются один раз на HTTP-клиент. Хеши описывают исходное соединение."),
+        ]:
+            rows.append('<p><%= ' + label(en, ru) + ' %></p>')
+        rows.append('</details><small><%= ' +
                     label("Saved in this block. Only use public profile settings. The core validates the profile at run time.",
                           "Профиль сохранится в блоке. Используйте только публичные настройки. При запуске ядро проверит профиль.") +
                     ' %></small></div>')

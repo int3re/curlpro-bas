@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Fundata → curlPro · локальный конвертер</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7fa;color:#142d44;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1120px,94%);margin:clamp(20px,5vh,68px) auto}
+header,section>div{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,36px);letter-spacing:-.04em}h2{font-size:17px}
+p{margin-top:8px;color:#496077}
+strong,output{color:#05665e}
+strong{font-size:13px;border-radius:20px;padding:5px 12px;background:#d9f4ed}
+article{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:16px;margin:22px 0 12px}
+section{min-width:0;background:white;border:1px solid #d6e0e8;border-radius:14px;padding:18px}
+textarea{display:block;width:100%;height:clamp(220px,40vh,520px);margin-top:14px;resize:vertical;padding:14px;
+ font:13px/1.55 Consolas,monospace;color:#17374e;background:#f9fbfd;border:1px solid #c8d6e1;border-radius:8px}
+:focus-visible{outline:3px solid #149c8d;outline-offset:2px}
+button{color:#fff;font:600 14px system-ui;background:#086e65;border:1px solid transparent;border-radius:8px;padding:9px 14px;cursor:pointer}
+button:hover{background:#00574f}button:disabled{background:#e2e8ef;color:#536778;cursor:default}
+#open{color:#075d56;background:#edf9f7;border-color:#94ccc4}
+output{display:block;font-weight:600;overflow-wrap:anywhere}output.error{color:#a0391a}
+</style>
+<main>
+<header><h1>Fundata → curlPro</h1><strong>Работает без интернета</strong></header>
+<p>Для BAS 1.16 и curlPro 0.42.4 · до 1 МиБ. Используйте только публичные настройки браузера.</p>
+<article>
+<section>
+<div><h2><label for="source">Пресет Fundata</label></h2>
+<button id="open">Выбрать файл</button></div>
+<input id="file" type="file" accept=".json,.txt,.html,.htm,application/json,text/plain,text/html" hidden>
+<textarea id="source" placeholder="Вставьте JSON из блока 05 или перетащите сохранённый HTML" spellcheck="false" autocomplete="off"></textarea>
+</section>
+<section>
+<div><h2><label for="result">Пресет для импорта в curlPro</label></h2>
+<button id="save" disabled>Скачать JSON</button></div>
+<textarea id="result" spellcheck="false" readonly placeholder="Здесь появится готовый профиль"></textarea>
+</section>
+</article>
+<output id="message" aria-live="polite"></output>
+<p>Настройки TLS и HTTP берутся из файла. Динамические подсказки выбираются при создании HTTP-клиента. Ядро проверит параметры при импорте.</p>
+<p>В BAS откройте «Настройки» или «Выбрать профиль» → «Импорт профиля браузера» и загрузите скачанный JSON.</p>
+</main>
+<script>
+"use strict";
+const check = /*CHECKER*/;
+const profiles = /*PROFILES*/;
+const messages = /*MESSAGES*/;
+const byId = id => document.getElementById(id);
+const source = byId("source"), result = byId("result"), message = byId("message");
+const save = byId("save"), file = byId("file");
+let generation = 0, filename = "";
+function reset(error) {
+    save.disabled = true;
+    result.value = "";
+    message.classList.toggle("error", Boolean(error));
+    message.textContent = error || "";
+}
+function convert() {
+    generation++;
+    const data = check(source.value, profiles);
+    if (data.error === "missing") return reset();
+    if (!data.converted) return reset(messages[data.error] || messages.fundataFormat);
+    if (source.value !== data.input) source.value = data.input;
+    const p = data.profile;
+    const pretty = JSON.stringify(JSON.parse(data.input), null, 2) + "\n";
+    result.value = new Blob([pretty]).size <= 1048576 ? pretty : data.input;
+    message.classList.remove("error");
+    message.textContent = p.name + " · TLS из Fundata · Client Hints " +
+        Object.keys(p.client_hints.values).length + " · Динамических подсказок " + data.dynamic;
+    filename = p.name + ".json";
+    save.disabled = false;
+}
+async function loadFiles(files) {
+    const ticket = ++generation;
+    reset();
+    if (files.length !== 1) return reset("Выберите один файл");
+    if (files[0].size > 1048576) return reset(messages.large);
+    try {
+        const bytes = await files[0].arrayBuffer();
+        if (ticket !== generation) return;
+        source.value = new TextDecoder("utf-8", {fatal:true}).decode(bytes);
+        convert();
+    } catch (ignore) {
+        if (ticket === generation) reset("Не удалось прочитать файл в кодировке UTF-8");
+    }
+}
+byId("open").onclick = () => file.click();
+file.onchange = () => {
+    if (file.files.length) loadFiles(file.files);
+    file.value = "";
+};
+source.oninput = convert;
+document.ondragover = event => event.preventDefault();
+document.ondrop = event => {
+    event.preventDefault();
+    loadFiles(event.dataTransfer.files);
+};
+save.onclick = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([result.value], {type:"application/json"}));
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+convert();
+</script>
+</html>

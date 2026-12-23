@@ -8,6 +8,7 @@ const root = path.join(__dirname, "../dist/CurlPro");
 const read = file => fs.readFileSync(path.join(root, file), "utf8");
 const manifest = JSON.parse(read("manifest.json"));
 const dll = manifest.dll[0];
+const fundata = require("./fundata.json");
 
 assert.equal(_.VERSION, "1.3.3");
 assert.equal(manifest.actions.length, 47);
@@ -192,7 +193,10 @@ for (const action of manifest.actions) {
     assert.equal(dll.exportlist.find(x => x.name === fn).isasync, asyncCall);
     const input = JSON.parse(json);
     if (values.UseBrowserPreset) {
-      assert.equal(input.browserpreset, values.UseBrowserPreset.checked ? inputs.BrowserPreset : "");
+      if (inputs.expectFundata) {
+        // Every TLS parameter and dynamic token must reach the native core.
+        assert.deepEqual(JSON.parse(input.browserpreset), fundata);
+      } else assert.equal(input.browserpreset, values.UseBrowserPreset.checked ? inputs.BrowserPreset : "");
       if (values.UseBrowserPreset.checked) assert.equal(input.profile, "");
     }
     if (["request","updates","wsopen"].includes(input.op) && !input.waitasync)
@@ -269,11 +273,46 @@ for (const action of manifest.actions) {
   if (values.UseBrowserPreset) {
     assert.equal(values.UseBrowserPreset.checked, false);
     assert.equal(values.BrowserPreset.disable_expression, true);
+    assert.match(form, /go run \.\/cmd\/curlpro capture -name chrome-local/);
     values.UseBrowserPreset.checked = true;
     for (const value of ["", "[]", "{", "{}", '{"based_on":"unknown"}', '{"based_on":"chrome-158-windows","name":"random"}']) {
       inputs.BrowserPreset = value;
       assert.throws(() => vm.runInNewContext(select, editor), assert.AssertionError);
     }
+    const report = {http_version:"h2",tls:{cipher_suite_ids:[]},http2:{sent_frames:[]}};
+    for (const value of [report, {profile:report}]) {
+      inputs.BrowserPreset = JSON.stringify(value);
+      assert.throws(() => vm.runInNewContext(select, editor), /connection report/);
+    }
+    for (const patch of [
+      {httpversion:"3"}, {http2_settings:"1:10;01:20"}, {http2_settings:"4:2147483648"},
+      {http2_settings:"5:12"}, {http2_pseudo_headers_order:"maap"}, {http2_stream_weight:257},
+      {http2_window_update:0}, {split_cookies:"false"}, {based_on:"chrome-159-windows"},
+      {client_hints:["Authorization: private"]}, {client_hints:["dpr: #random-foo#suffix"]},
+      {ciphers:""}, {ssl_version:"1.3",ssl_version_max:"1.2"}, {tls_grease:"false"},
+      {client_hints:["DPR: #random-memory#"]}, {tls_key_shares_limit:0},
+      ...["Cookie: private","X-Token: private","Accept: text/html","DNT: 1\r\nbad", "__proto__: 1"]
+        .map(h => ({http_headers:[...fundata.http_headers, h]}))
+    ]) {
+      inputs.BrowserPreset = JSON.stringify({...fundata, ...patch});
+      assert.throws(() => vm.runInNewContext(select, editor), assert.AssertionError);
+    }
+    inputs.BrowserPreset = '{"httpversion":"3",' + JSON.stringify(fundata).slice(1);
+    assert.throws(() => vm.runInNewContext(select, editor), /Fundata/);
+    inputs.expectFundata = true;
+    const raw = JSON.stringify(fundata);
+    const tree = raw.replace('["DPR:', '[0: "DPR:').replace(',"sec-ch-ua-model:', ',1: "sec-ch-ua-model:');
+    const saved = '<div id="presetOutput" data-raw="' + raw.replaceAll('"', "&quot;") + '"></div>';
+    for (const text of [raw, tree, saved]) {
+      inputs.BrowserPreset = text;
+      vm.runInNewContext(select, editor);
+      vm.runInNewContext(script.replace(/\)!\s*\n/g, ");\n"), runtime);
+    }
+    for (const bad of [tree.replace("0: ", "9: "), saved + saved, '<div data-raw="{}"></div>']) {
+      inputs.BrowserPreset = bad;
+      assert.throws(() => vm.runInNewContext(select, editor), assert.AssertionError);
+    }
+    delete inputs.expectFundata;
     inputs.BrowserPreset = '{"profile":{"name":"Тест","based_on":"chrome-158-windows"},"notes":["[[LITERAL]] {{LITERAL}} </script> 𐐷"]}';
     vm.runInNewContext(select, editor);
     assert(!script.includes("[[LITERAL]]"));

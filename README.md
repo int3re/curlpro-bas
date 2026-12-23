@@ -3,7 +3,7 @@
 [![CI](https://github.com/int3re/curlpro-bas/actions/workflows/module.yml/badge.svg)](https://github.com/int3re/curlpro-bas/actions/workflows/module.yml)
 [Скачать модуль](https://github.com/int3re/curlpro-bas/releases/latest) · [Ядро curlPro](https://github.com/int3re/curlpro)
 
-CurlPro 1.15 — нативный модуль BAS для Windows x64. Ядро [curlPro](https://github.com/int3re/curlpro) и его профили встроены в DLL. Для работы достаточно BAS. Установка Go, Python и Node.js требуется только разработчикам.
+CurlPro 1.16 — нативный модуль BAS для Windows x64. Ядро [curlPro](https://github.com/int3re/curlpro) и его профили встроены в DLL. Для работы достаточно BAS. Установка Go, Python и Node.js требуется только разработчикам.
 
 В модуле 47 действий. См. [карту 50 функций версии 1.12](WORKSPACE.md) с примерами и ограничениями.
 
@@ -40,6 +40,29 @@ CurlPro 1.15 — нативный модуль BAS для Windows x64. Ядро 
 В **GET-запросе**, **POST-запросе** и **HTTP-запросе** начните с вкладки **Запрос и ответ**. Для повторов, фоновых заданий, обработчиков и параметров соединения есть отдельные вкладки. Точка у названия показывает изменённые параметры. Вкладка **Все** открывает все разделы. Справка и значения по умолчанию находятся под полями.
 
 ## Импорт профиля браузера
+
+**Можно ли просто вставить JSON?** Да. В версии 1.16 принимаются профиль curlPro и экспорт Fundata из блока 05. Отчёт о соединении с полями `http_version`, `tls.cipher_suite_ids` и `http2.sent_frames` имеет другую структуру. Добавление обёртки `profile` не преобразует такой отчёт в профиль.
+
+### Импорт Fundata в BAS 1.16
+
+Скопируйте JSON из блока **05 · cURL Impersonate Preset**, откройте **Настройки** или **Выбрать профиль** и вставьте его в поле **Вставьте Fundata или curlPro · Ctrl+V**. Импорт включится автоматически. Под полем появится **TLS из Fundata**. Нажмите **Ок**. Все параметры TLS и HTTP попадут в ядро curlPro 0.42.4.
+
+Поддерживаются JSON, текст с нумерацией элементов и сохранённый HTML с заполненным блоком 05, до 1 МиБ в UTF-8. Скрипты из HTML не выполняются. Встроенный профиль не требуется. Неизвестные значения отклоняются при импорте. Динамические Client Hints выбираются один раз на HTTP-клиент. [Описание всех полей и динамических подсказок](docs/FUNDATA.ru.md).
+
+### Как снять свой профиль на Windows
+
+На компьютере с установленным Chrome откройте PowerShell в корне [исходников curlPro](https://github.com/int3re/curlpro/tree/v0.42.3). Для первой записи нужны Go 1.27, тестовый сервер `tools/echo-server_windows_amd64.exe` и локальный сертификат из `scripts/gen-certs.sh`. Подготовка описана в `docs/BAS-PRESET.ru.md` в исходниках ядра. [Методика стенда](https://github.com/int3re/curlpro/blob/v0.42.3/docs/CAPTURE.md) также доступна на английском.
+
+```powershell
+go run ./cmd/curlpro capture -name chrome-local -samples 5 -addr localhost:18443 -sets none -out ./dist/preset-check -server ./tools/echo-server_windows_amd64.exe
+go run ./cmd/curlpro list -profiles ./dist/preset-check -only chrome-local
+```
+
+Дождитесь `sample 5/5` и `profile written`. Вторая команда должна вывести `chrome-local` и `total: 1` без `ERROR`. Для BAS возьмите **`dist\preset-check\chrome-local.json`**. При повторной записи выбирайте новое имя, чтобы сохранить предыдущий файл.
+
+Команда использует временные профили браузера и локальный стенд. Она измеряет TLS и HTTP/2 при переходе на страницу. HTTP/3 и WebSocket требуют отдельных измерений.
+
+### Как применить файл
 
 1. В действии **Настройки** или **Выбрать профиль** включите **Импорт профиля браузера**.
 2. Нажмите **Выбрать файл JSON**, перетащите файл в область импорта или вставьте текст. Для первого знакомства нажмите **Пример профиля**. Он наследует текущий встроенный профиль.
@@ -298,7 +321,7 @@ CI проверяет экспортированные функции DLL чер
 
 1. Установите собранный ZIP в BAS. Для генерации проекта используйте `node tests/bas.cjs CurlPro-Integration`. При необходимости после имени проекта укажите путь к пустому XML-проекту BAS.
 2. Установите `aiohttp` и запустите `python tests/fixture.py`. Локальный сервер слушает `127.0.0.1:18762` (HTTP) и `127.0.0.1:18763` (HTTPS для partitioned cookies и WSS для трассировки WebSocket). Тестовый проект использует имена `localhost` и `127.0.0.1`, а также локальный сертификат из `tests/certs`. Для действия **Проверить обновления** нужен доступ к GitHub.
-3. Откройте `dist/CurlPro-Integration.xml` и выполните проект один раз. В тестовом XML 514 блоков с проверками всех 47 действий. Ожидаемый отчёт `dist/CurlPro-Integration.jsonl` содержит 255 записей от `start` до `finish`. Критерий успеха — `ok: true` в каждой записи. Каждый запуск сохраняет отдельный тестовый файл размером 128 КиБ.
+3. Откройте `dist/CurlPro-Integration.xml` и выполните проект один раз. В тестовом XML 538 блоков с проверками всех 47 действий. Ожидаемый отчёт `dist/CurlPro-Integration.jsonl` содержит 267 записей от `start` до `finish`. Критерий успеха — `ok: true` в каждой записи. Каждый запуск сохраняет отдельный тестовый файл размером 128 КиБ. Импорт Fundata проверяется через обе формы по HTTPS с локальным корневым сертификатом. Чтобы проверить свой экспорт, перед генерацией задайте путь к нему в `CURLPRO_FUNDATA_INPUT`.
 
 Описание интерфейса приведено в [заголовке BAS](https://github.com/nguyendkn/BrowserAutomationStudio/blob/main/Solution/Modules/CurlWrapper/dll/moduledll.h).
 

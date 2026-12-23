@@ -6,6 +6,7 @@ const dist = path.resolve(__dirname, "../dist");
 const modulePath = path.join(dist, "CurlPro");
 const read = file => fs.readFileSync(path.join(modulePath, file), "utf8");
 const manifest = JSON.parse(read("manifest.json"));
+const coreVersion = fs.readFileSync(path.join(__dirname,"../go.mod"),"utf8").match(/github.com\/curlpro\/curlpro v([\d.]+)/)[1];
 const base = "http://127.0.0.1:18762";
 const name = process.argv[2] || "CurlPro-Integration";
 if (!/^[\w-]+$/.test(name)) throw Error("Invalid test name");
@@ -88,7 +89,8 @@ function action(suffix, args={}, check="true", reportName=suffix) {
   result(reportName,check.replace(/@([A-Z]+)/g,"VAR_CURLPRO_$1"));
 }
 result("start","true");
-action("Version",{},'@VERSION === ' + JSON.stringify(manifest.major_version+"."+manifest.minor_version) + ' && @COUNT >= 416');
+action("Version",{},'@VERSION === ' + JSON.stringify(manifest.major_version+"."+manifest.minor_version) +
+  ' && @CORE === ' + JSON.stringify(coreVersion) + ' && @COUNT >= 416');
 action("Profiles",{},"@PROFILES.length === @COUNT");
 action("ClientId",{Index:"0"},"@CLIENT === 0","InitialClient");
 action("Reset",{},"true","InitialReset");
@@ -321,6 +323,20 @@ action("Settings",{UseBrowserPreset:true,BrowserPreset:'{"name":"Local phone","b
   Device:"random"},'@SELECTEDPROFILE==="Local phone"',"PrivateBrowserDevice");
 action("Settings",{Profile:"chrome-158-windows"},'@SELECTEDPROFILE === "chrome-158-windows"',"ManualAfterRandom");
 action("Get",{Url:base+"/preset-proof?type=default"},'@CONTENT==="ok"',"BuiltInAfterBrowserProfile");
+const fundataRaw=fs.readFileSync(process.env.CURLPRO_FUNDATA_INPUT || path.join(__dirname,"fundata.json"),"utf8");
+for (const op of ["Settings","Configure"]) {
+  action(op,{UseBrowserPreset:true,BrowserPreset:fundataRaw,CACert:path.join(__dirname,"certs/localhost.crt").replace(/\\/g,"/")},
+    "true","Fundata"+op);
+  action("Get",{Url:"https://127.0.0.1:18763/fundata-proof"},'JSON.parse(@CONTENT).tls==="TLSv1.3"',"FundataTLS"+op);
+  action("Get",{Url:"https://127.0.0.1:18763/fundata-proof"},
+    '!!(@RESULT=JSON.parse(@CONTENT)) && Number(@RESULT.dpr)>0 && @RESULT.dpr===@RESULT.dprCH && '+
+    '@RESULT.memory===@RESULT.memoryCH && Number(@RESULT.memory)>0 && '+
+    '@RESULT.viewport===@RESULT.viewportCH && Number(@RESULT.viewport)>0 && Number(@RESULT.height)>0 && '+
+    '["4g/10/50","4g/5/75","4g/2/100","3g/0.75/300"].indexOf(@RESULT.ect+"/"+@RESULT.downlink+"/"+@RESULT.rtt)>=0',"FundataHints"+op);
+  action("Reset",{ToolMode:"connections"},"true","FundataReconnect"+op);
+  action("Get",{Url:"https://127.0.0.1:18763/fundata-proof"},'@STATUS===200',"FundataReconnectHandshake"+op);
+  action("Get",{Url:"https://127.0.0.1:18763/fundata-proof"},'JSON.stringify(JSON.parse(@CONTENT))===JSON.stringify(@RESULT)',"FundataAfterReconnect"+op);
+}
 // Bulk import uses the real browser of this isolated BAS test project.
 action("Settings",{},"true","BrowserImportSettings");
 action("Get",{Url:base+"/cookie-client"},"@STATUS === 200","ClientCookie");
@@ -451,7 +467,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 514) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || blocks.length !== 538) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -473,6 +489,6 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 255 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (reports !== 267 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");

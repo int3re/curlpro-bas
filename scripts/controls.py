@@ -17,8 +17,10 @@ def extend(op, inputs, outputs):
     if op in ("configure", "settings"):
         fields[:0] = [
             check("UseBrowserPreset", "Import browser profile", "Импорт профиля браузера"),
-            field("BrowserPreset", "curlPro profile JSON", "JSON профиля curlPro"),
+            field("BrowserPreset", "curlPro or Fundata JSON", "JSON curlPro или Fundata"),
         ]
+    if op == "configure":
+        fields.append(field("CACert", "Root CA file (PEM)", "Файл корневого сертификата (PEM)"))
     fields.extend(options.controls(op))
     if op in TABS or op == "settings":
         titles = {

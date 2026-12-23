@@ -1,7 +1,20 @@
 """Short field-level explanations rendered by the native BAS help popup."""
 
 
+PROFILE_HELP = [
+    ("Paste section 05 from Fundata. The core imports TLS and HTTP settings directly. Dynamic hints are stable per HTTP client.",
+     "Вставьте блок 05 Fundata. Ядро импортирует TLS и HTTP напрямую. Динамические подсказки сохраняются на время работы HTTP-клиента."),
+    ("To capture Chrome, run this in the curlPro source directory with the local stand prepared.",
+     "Для записи Chrome подготовьте локальный стенд и запустите команду из папки исходников curlPro."),
+    ("go run ./cmd/curlpro capture -name chrome-local -samples 5 -addr localhost:18443 -sets none -out ./dist/preset-check",
+     "go run ./cmd/curlpro capture -name chrome-local -samples 5 -addr localhost:18443 -sets none -out ./dist/preset-check"),
+    ("After sample 5/5, import dist/preset-check/chrome-local.json. A TLS report with http_version and sent_frames uses a different format.",
+     "Дождитесь sample 5/5 и загрузите dist/preset-check/chrome-local.json. Отчёт TLS с полями http_version и sent_frames имеет другой формат."),
+]
+
+
 MORE = {
+    "configure": PROFILE_HELP,
     "frombrowser": [
         ("Partitioned cookies keep the top-level site and cross-site ancestor flag.",
          "Partitioned cookies сохраняют сайт раздела и признак предка с другого сайта."),
@@ -15,6 +28,7 @@ MORE = {
         ("Use a BAS variable for the password.", "Для пароля используйте переменную BAS."),
     ],
     "settings": [
+        *PROFILE_HELP,
         ("Type a browser, version or system to filter presets.", "Для поиска пресета введите название браузера, версию или систему."),
         ("Imported browser profiles take priority over the Profile option in the client settings.",
          "При импорте профиль браузера имеет приоритет над полем Profile из настроек клиента."),
@@ -91,8 +105,8 @@ TIPS = {
                   "Получить результат по ID. Оставьте ID пустым для самого раннего запроса."),
     "Profile": ("Filter by browser, version and OS separated by spaces.", "Для поиска введите браузер, версию и систему через пробел."),
     "UsePreset": ("Use the selected built-in profile.", "Применить выбранный встроенный профиль."),
-    "UseBrowserPreset": ("Import a curlPro profile or an export with profile and notes. Turn off to return to the catalog.",
-                         "Поддерживается профиль curlPro или экспорт с полями profile и notes. Снимите флажок для возврата к каталогу."),
+    "UseBrowserPreset": ("Import a curlPro profile, profile/notes export or Fundata JSON. Turn off to return to the catalog.",
+                         "Поддерживается профиль curlPro, экспорт с полями profile и notes или JSON Fundata. Снимите флажок для возврата к каталогу."),
     "CustomPresetEnabled": ("Show the JSON settings editor.", "Открыть редактор пользовательских параметров в JSON."),
     "DefaultHeaders": ("Apply the headers supplied by the selected profile.", "Применить заголовки выбранного профиля."),
     "Proxy": ("By default an empty field uses a direct connection.", "По умолчанию пустое поле означает прямое соединение."),

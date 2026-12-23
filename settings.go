@@ -158,7 +158,7 @@ func prepareSettings(c *command) error {
 		if strings.EqualFold(p.Name(), "random") {
 			return errors.New("browser preset name 'random' is reserved")
 		}
-		c.Profile, c.preset, c.BrowserPreset, c.randomProfile = p.Name(), p, "", false
+		c.Profile, c.preset, c.BrowserPreset, c.randomProfile = p.Name(), p.ForClient(), "", false
 	}
 	c.IPVersion = strings.TrimSpace(c.IPVersion)
 	switch c.IPVersion {

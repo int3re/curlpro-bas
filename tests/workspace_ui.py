@@ -1,4 +1,5 @@
 """Render built BAS interfaces in Chrome with the same template engine as BAS."""
+import html
 import json
 import os
 from pathlib import Path
@@ -88,6 +89,36 @@ def test_forms():
             render(action, Profile="random")
             panel = page.locator(".cp-import")
             expect(panel).to_be_hidden()
+            export = (ROOT / "tests/fundata.json").read_text(encoding="utf-8")
+            saved = ('<!doctype html><script>window.untrusted=true</script>'
+                     '<div id="presetOutput" data-raw="' + html.escape(export) + '"></div>')
+            def paste(target, text):
+                return page.locator(target).evaluate("""(el, text) => {
+                    const data = new DataTransfer();
+                    data.setData("text/plain", text);
+                    return el.dispatchEvent(new ClipboardEvent("paste",
+                        {bubbles:true, cancelable:true, clipboardData:data}));
+                }""", text)
+            assert paste("#Profile", "chrome-159-windows")  # normal paste not intercepted
+            assert not paste("[data-cp-quick]", "{}")
+            expect(page.locator("#UseBrowserPreset")).not_to_be_checked()
+            expect(page.locator("[data-cp-note]")).to_be_visible()
+            assert not paste("[data-cp-quick]", export)
+            expect(panel).to_be_visible()
+            expect(page.locator("#UseBrowserPreset")).to_be_checked()
+            expect(panel.locator("output")).to_contain_text("Fundata →")
+            panel.locator("summary").click()
+            expect(panel.locator("[data-cp-stats]")).to_contain_text("131072")
+            assert not paste("#BrowserPreset", '<div id="presetOutput"></div>')
+            expect(panel.locator("#BrowserPreset")).to_have_value(export)
+            expect(panel.locator("output")).to_contain_text("Сохранён прежний ввод")
+            page.uncheck("#UseBrowserPreset")
+            expect(page.locator("#Profile")).to_have_value("random")
+            assert not paste("#Profile", saved)
+            expect(panel.locator("#BrowserPreset")).to_have_value(export)
+            assert not page.evaluate("window.untrusted")
+            chip("Очистить профиль")
+            page.uncheck("#UseBrowserPreset")
             page.check("#UseBrowserPreset")
             expect(page.locator("[data-cp-random]")).to_be_hidden()
             expect(page.locator("#Profile")).to_be_hidden()
@@ -106,6 +137,23 @@ def test_forms():
             dialog.value.set_files(dict(name="bad.json", mimeType="application/json", buffer=b"{"))
             expect(status).to_contain_text("Сохранён прежний ввод")
             expect(editor).to_have_value(raw)
+            editor.fill(export)
+            expect(status).to_contain_text("Fundata → chrome-159-windows-fundata")
+            expect(status).to_contain_text("TLS из Fundata")
+            expect(status).to_contain_text("Динамических подсказок на клиент 10")
+            editor.fill(export.replace("4:65536", "4:-1"))
+            expect(status).to_contain_text("Проверьте параметры HTTP/2")
+            with page.expect_file_chooser() as dialog:
+                chip("Выбрать файл JSON")
+            dialog.value.set_files(dict(name="fundata.txt", mimeType="text/plain", buffer=export.encode("utf-8-sig")))
+            expect(status).to_contain_text("Fundata →")
+            expect(editor).to_have_value(export)
+            with page.expect_file_chooser() as dialog:
+                chip("Выбрать файл JSON")
+            dialog.value.set_files(dict(name="fundata.html", mimeType="text/html", buffer=saved.encode()))
+            expect(panel.locator("#BrowserPreset")).to_have_value(export)
+            expect(status).to_contain_text("Fundata →")
+            assert not page.evaluate("window.untrusted")
             sample = '{"name":"<b>Мой ПК</b>","based_on":"chrome-158-windows"}'
             with page.expect_file_chooser() as dialog:
                 chip("Выбрать файл JSON")
@@ -126,6 +174,10 @@ def test_forms():
                 node.dispatchEvent(new DragEvent("drop", {dataTransfer: data}));
             }""", raw)
             expect(editor).to_have_value(raw)
+            editor.fill('{"http_version":"h2","tls":{"cipher_suite_ids":[]},"http2":{"sent_frames":[]}}')
+            expect(status).to_contain_text("отчёт о соединении")
+            page.locator(".cp-footer summary").filter(has_text="Справка").click()
+            expect(page.locator(".cp-footer")).to_contain_text("dist/preset-check/chrome-local.json")
             editor.fill('{"based_on":"none"}')
             expect(status).to_contain_text("Нет такого")
             editor.fill('{"name":"chrome-158-windows","based_on":"chrome-158-windows"}')
@@ -239,6 +291,18 @@ def test_forms():
         expect(page.locator("#MemoryMiB")).to_be_hidden()
         chip("Запустить")
         expect(page.locator("#MemoryMiB")).to_be_visible()
+        page.goto((ROOT / "dist/Fundata-to-curlPro.html").as_uri())
+        save = page.locator("#save")
+        expect(save).to_be_disabled()
+        page.locator("#file").set_input_files(str(ROOT / "tests/fundata.json"))
+        expect(save).to_be_enabled()
+        with page.expect_download() as downloaded:
+            save.click()
+        doc = json.loads(downloaded.value.path().read_bytes())
+        assert doc == json.loads((ROOT / "tests/fundata.json").read_bytes())
+        page.fill("#source", "{}")
+        expect(save).to_be_disabled()
+        expect(page.locator("#result")).to_have_value("")
         assert not errors, errors
         browser.close()
     print("BAS workspace form controls and saved values passed in Chrome")

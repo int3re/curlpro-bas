@@ -127,8 +127,10 @@ def generate(folder, profiles, version, core, devices):
                     'var inBrowserPreset = inUseBrowserPreset ? this.$el.find("#BrowserPreset").val() : "";',
                     'if (inUseBrowserPreset) {',
                     'var checkBrowserPreset = ' + PRESET_CHECK + ';',
-                    'var issue = checkBrowserPreset(inBrowserPreset,' + js(profiles) + ').error;',
+                    'var prepared = checkBrowserPreset(inBrowserPreset,' + js(profiles) + ');',
+                    'var issue = prepared.error;',
                     'if (issue) { Invalid(({' + errors + '})[issue]); return; }',
+                    'if (prepared.converted) inBrowserPreset = prepared.input;',
                     '}',
                 ])
                 args.append(r'inBrowserPreset:JSON.stringify(inBrowserPreset).replace(/[\u2028\u2029<>\[\]{}]/g,function(c){return "\\u"+("0000"+c.charCodeAt(0).toString(16)).slice(-4);})')

@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import json
 import ssl
 from pathlib import Path
 
@@ -9,6 +10,23 @@ from aiohttp import web
 
 
 async def handler(request):
+    if request.path == "/fundata-proof":
+        tls = request.transport.get_extra_info("ssl_object")
+        proof = {
+            "tls": tls.version() if tls else "",
+            "dpr": request.headers.get("dpr", ""),
+            "memory": request.headers.get("device-memory", ""),
+            "memoryCH": request.headers.get("sec-ch-device-memory", ""),
+            "dprCH": request.headers.get("sec-ch-dpr", ""),
+            "viewport": request.headers.get("viewport-width", ""),
+            "viewportCH": request.headers.get("sec-ch-viewport-width", ""),
+            "height": request.headers.get("sec-ch-viewport-height", ""),
+            "ect": request.headers.get("ect", ""),
+            "rtt": request.headers.get("rtt", ""),
+            "downlink": request.headers.get("downlink", ""),
+        }
+        print("FUNDATA " + json.dumps(proof), flush=True)
+        return web.json_response(proof, headers={"Accept-CH":"dpr, sec-ch-dpr, device-memory, sec-ch-device-memory, viewport-width, sec-ch-viewport-width, sec-ch-viewport-height, ect, rtt, downlink"})
     if request.path == "/preset-proof":
         agent = request.headers.get("User-Agent", "")
         kind = request.query.get("type")
