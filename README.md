@@ -3,7 +3,7 @@
 [![CI](https://github.com/int3re/curlpro-bas/actions/workflows/module.yml/badge.svg)](https://github.com/int3re/curlpro-bas/actions/workflows/module.yml)
 [Скачать модуль](https://github.com/int3re/curlpro-bas/releases/latest) · [Ядро curlPro](https://github.com/int3re/curlpro)
 
-CurlPro 1.16 — нативный модуль BAS для Windows x64. Ядро [curlPro](https://github.com/int3re/curlpro) и его профили встроены в DLL. Для работы достаточно BAS. Установка Go, Python и Node.js требуется только разработчикам.
+CurlPro 1.17 — нативный модуль BAS для Windows x64. Ядро [curlPro](https://github.com/int3re/curlpro) и его профили встроены в DLL. Для работы достаточно BAS. Установка Go, Python и Node.js требуется только разработчикам.
 
 В модуле 47 действий. См. [карту 50 функций версии 1.12](WORKSPACE.md) с примерами и ограничениями.
 
@@ -43,9 +43,11 @@ CurlPro 1.16 — нативный модуль BAS для Windows x64. Ядро 
 
 **Можно ли просто вставить JSON?** Да. В версии 1.16 принимаются профиль curlPro и экспорт Fundata из блока 05. Отчёт о соединении с полями `http_version`, `tls.cipher_suite_ids` и `http2.sent_frames` имеет другую структуру. Добавление обёртки `profile` не преобразует такой отчёт в профиль.
 
-### Импорт Fundata в BAS 1.16
+### Импорт Fundata в BAS 1.17
 
-Скопируйте JSON из блока **05 · cURL Impersonate Preset**, откройте **Настройки** или **Выбрать профиль** и вставьте его в поле **Вставьте Fundata или curlPro · Ctrl+V**. Импорт включится автоматически. Под полем появится **TLS из Fundata**. Нажмите **Ок**. Все параметры TLS и HTTP попадут в ядро curlPro 0.42.4.
+Скопируйте JSON из блока **05 · cURL Impersonate Preset**, откройте **Настройки** или **Выбрать профиль** и вставьте его в поле **Вставьте Fundata или curlPro · Ctrl+V**. Импорт включится автоматически. Под полем появится **TLS из Fundata**. В сводке видны режим ECH и предложенные алгоритмы ML-DSA. Нажмите **Ок**. Параметры TLS и HTTP попадут в ядро curlPro 0.42.5.
+
+Для обязательного ECH задайте `"ech":"hard"`. Для взаимной аутентификации откройте «TLS и клиентские сертификаты (mTLS)» и укажите локальные файлы. [Как проверить ECH и настроить ML-DSA](docs/FUNDATA.ru.md#tls).
 
 Поддерживаются JSON, текст с нумерацией элементов и сохранённый HTML с заполненным блоком 05, до 1 МиБ в UTF-8. Скрипты из HTML не выполняются. Встроенный профиль не требуется. Неизвестные значения отклоняются при импорте. Динамические Client Hints выбираются один раз на HTTP-клиент. [Описание всех полей и динамических подсказок](docs/FUNDATA.ru.md).
 
@@ -322,6 +324,27 @@ CI проверяет экспортированные функции DLL чер
 1. Установите собранный ZIP в BAS. Для генерации проекта используйте `node tests/bas.cjs CurlPro-Integration`. При необходимости после имени проекта укажите путь к пустому XML-проекту BAS.
 2. Установите `aiohttp` и запустите `python tests/fixture.py`. Локальный сервер слушает `127.0.0.1:18762` (HTTP) и `127.0.0.1:18763` (HTTPS для partitioned cookies и WSS для трассировки WebSocket). Тестовый проект использует имена `localhost` и `127.0.0.1`, а также локальный сертификат из `tests/certs`. Для действия **Проверить обновления** нужен доступ к GitHub.
 3. Откройте `dist/CurlPro-Integration.xml` и выполните проект один раз. В тестовом XML 538 блоков с проверками всех 47 действий. Ожидаемый отчёт `dist/CurlPro-Integration.jsonl` содержит 267 записей от `start` до `finish`. Критерий успеха — `ok: true` в каждой записи. Каждый запуск сохраняет отдельный тестовый файл размером 128 КиБ. Импорт Fundata проверяется через обе формы по HTTPS с локальным корневым сертификатом. Чтобы проверить свой экспорт, перед генерацией задайте путь к нему в `CURLPRO_FUNDATA_INPUT`.
+
+### Проверка ECH и ML-DSA на локальном стенде
+
+Тест `python tests/test_dll.py ModuleTests.test_ech_mldsa` запускает DNS, DoH и HTTPS на loopback и проверяет обе формы через DLL. Он входит в CI. Для отдельного проекта в редакторе BAS после сборки выполните в PowerShell следующие команды. В первой строке укажите свой JSON Fundata с HTTP/2, TLS 1.3, `ech=attempt`, тремя схемами ML-DSA и `rsa_pss_rsae_sha256` для локального DoH.
+
+```powershell
+$env:CURLPRO_FUNDATA_INPUT = (Resolve-Path .\preset.json).Path
+$env:CURLPRO_BAS_ECH_STAND = (New-Item -ItemType Directory -Path "dist\ech-$([guid]::NewGuid())").FullName
+go test -c -o dist\ech-stand.exe github.com/curlpro/curlpro/internal/client
+$stand = Start-Process .\dist\ech-stand.exe -ArgumentList '-test.run=^TestECHWithMLDSA$','-test.timeout=47m' -WindowStyle Hidden -PassThru
+Start-Sleep -Seconds 2
+node tests/bas.cjs CurlPro-CheckTLS
+```
+
+Запустите `dist/CurlPro-CheckTLS.xml` в BAS. Ожидаются 39 успешных строк в `dist/CurlPro-CheckTLS.jsonl`. Стенд записывает 12 ответов в `events.jsonl`, включая два контрольных запроса с GREASE. Проверяются внутреннее имя, ECH, TLS 1.3, HTTP/2, клиентские подписи и отказы при ошибках проверки. Проект содержит пути к временным файлам и исходный пресет. После остановки стенда сгенерируйте проект заново для следующего запуска.
+
+```powershell
+New-Item -ItemType File -Path "$env:CURLPRO_BAS_ECH_STAND\stop"
+$stand.WaitForExit()
+Remove-Item Env:CURLPRO_BAS_ECH_STAND, Env:CURLPRO_FUNDATA_INPUT
+```
 
 Описание интерфейса приведено в [заголовке BAS](https://github.com/nguyendkn/BrowserAutomationStudio/blob/main/Solution/Modules/CurlWrapper/dll/moduledll.h).
 

@@ -214,5 +214,8 @@ function convertFundata(text, data, profiles) {
     };
     // This object is a preview only. The original complete export goes to
     // ImportPreset in the core, which validates and builds the TLS description.
-    return {profile:profile, converted:true, dynamic:dynamic};
+    var ml = data.sig_hash_algs.split(",").map(function (v) { return v.trim().toLowerCase(); })
+        .filter(function (v) { return /^mldsa(44|65|87)$/.test(v); })
+        .map(function (v) { return v.slice(5); });
+    return {profile:profile, converted:true, dynamic:dynamic, ech:data.ech || "off", ml:ml};
 }

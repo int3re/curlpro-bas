@@ -6,7 +6,10 @@ import ctypes as c
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -189,6 +192,56 @@ class ModuleTests(unittest.TestCase):
             self.assertFalse(refused["ok"])
             self.assertIn("ciphers", refused["error"])
             self.assertEqual(self.headers()["user-agent"], "Test (Windows NT 10.0) Chrome/159.0.0.0")
+
+    def test_ech_mldsa(self):
+        # Compile the loopback fixture from the same pinned module as the DLL.
+        # The server uses Go's standard TLS implementation and ephemeral keys.
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            exe = folder / "stand.exe"
+            subprocess.run(["go", "test", "-c", "-o", str(exe),
+                            "github.com/curlpro/curlpro/internal/client"], cwd=ROOT, check=True)
+            proc = subprocess.Popen([str(exe), "-test.run=^TestECHWithMLDSA$", "-test.timeout=2m"],
+                                    env=dict(os.environ, CURLPRO_BAS_ECH_STAND=temp))
+            try:
+                deadline = time.monotonic() + 15
+                while True:
+                    self.assertIsNone(proc.poll(), "TLS stand stopped during startup")
+                    try:
+                        stand = json.loads((folder / "stand.json").read_bytes())
+                        break
+                    except (FileNotFoundError, PermissionError, json.JSONDecodeError):
+                        if time.monotonic() >= deadline:
+                            self.fail("TLS stand startup timed out")
+                        time.sleep(.05)
+                self.check_tls_stand(stand)
+            finally:
+                (folder / "stop").touch()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    raise
+            self.assertEqual(proc.returncode, 0)
+
+    def check_tls_stand(self, stand):
+        preset = json.loads((ROOT / "tests/fundata.json").read_bytes())
+        preset.update(ech="hard", sig_hash_algs="mldsa44,mldsa65,mldsa87,rsa_pss_rsae_sha256")
+        for action in ("settings", "configure"):
+            for size, key_bytes in (("44", 1312), ("65", 1952), ("87", 2592)):
+                dns = {"dnsoverhttps": stand["doh"]} if size == "65" else {"preferreddns": stand["dns"]}
+                self.run_op(action, browserpreset=json.dumps(preset), cacert=stand["ca"],
+                            clientcert=stand["cert" + size], clientkey=stand["key" + size], **dns)
+                host = "ml" + size + ".test"
+                response = self.run_op("request", method="GET", url=f"https://{host}:{stand['port']}/")
+                self.assertEqual(json.loads(response["body"]), dict(
+                    ech=True, sni=host, h2=True, tls13=True, client=key_bytes, resumed=False))
+            for host, message in (("wrong.test", "certificate"), ("missing.test", "ECH")):
+                result = call(self.lib, self.instance, self.thread, dict(
+                    op="request", method="GET", url=f"https://{host}:{stand['port']}/"))
+                self.assertFalse(result["ok"])
+                self.assertIn(message, result["error"])
 
     def test_random_device(self):
         source = (ROOT / "dist/CurlPro/internal/CurlPro_Settings_interface.js").read_text(encoding="utf-8")

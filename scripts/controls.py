@@ -19,8 +19,13 @@ def extend(op, inputs, outputs):
             check("UseBrowserPreset", "Import browser profile", "Импорт профиля браузера"),
             field("BrowserPreset", "curlPro or Fundata JSON", "JSON curlPro или Fundata"),
         ]
-    if op == "configure":
-        fields.append(field("CACert", "Root CA file (PEM)", "Файл корневого сертификата (PEM)"))
+        fields.extend([
+            field("CACert", "Root CA file (PEM)", "Файл корневого сертификата (PEM)"),
+            field("ClientCert", "Client certificate (PEM)", "Клиентский сертификат (PEM)"),
+            field("ClientKey", "Path to a local key (PEM)", "Путь к локальному ключу (PEM)"),
+            field("PreferredDNS", "Preferred DNS (IP list)", "Предпочитаемый DNS (IP через запятую)"),
+            field("DNSOverHTTPS", "DNS over HTTPS", "DNS поверх HTTPS"),
+        ])
     fields.extend(options.controls(op))
     if op in TABS or op == "settings":
         titles = {
@@ -39,12 +44,7 @@ def extend(op, inputs, outputs):
             check("CustomPresetEnabled", "Use custom settings", "Свои настройки JSON"),
             check("UseChromeHints", "Send requested Chrome Client Hints", "Chrome Client Hints по запросу", True),
             field("CustomPreset", "Custom settings (JSON)", "Пользовательские настройки (JSON)"),
-            field("ClientCert", "Client certificate (PEM)", "Клиентский сертификат (PEM)"),
-            field("ClientKey", "Path to a local key (PEM)", "Путь к локальному ключу (PEM)"),
-            field("CACert", "Root CA file (PEM)", "Файл корневого сертификата (PEM)"),
             field("ProfileFilePath", "Create or load settings (.json)", "Создать или загрузить настройки клиента (.json)"),
-            field("PreferredDNS", "Preferred DNS (IP list)", "Предпочитаемый DNS (IP через запятую)"),
-            field("DNSOverHTTPS", "DNS over HTTPS", "DNS поверх HTTPS"),
             field("IPVersion", "IP version", "Версия IP", "auto", ["auto", "4", "6"]),
             check("DebugMode", "Enable diagnostics", "Включить отладку"),
             check("DebugModeInput", "Request metadata", "Параметры запроса", True),

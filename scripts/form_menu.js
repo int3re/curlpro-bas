@@ -217,7 +217,9 @@
                     summary.querySelector("[data-cp-stats]").textContent =
                         "HTTP/2 SETTINGS · " + (imported.http2.settings || []).length +
                         "   /   WINDOW_UPDATE · " + (imported.http2.connection_window_update || 0) +
-                        "   /   Client Hints · " + Object.keys(imported.client_hints.values).length;
+                        "   /   Client Hints · " + Object.keys(imported.client_hints.values).length +
+                        "   /   ECH · " + preview.ech +
+                        (preview.ml.length ? "   /   ML-DSA · " + preview.ml.join(", ") : "");
                     output.textContent = "Fundata → " + imported.name + " · " + word("tlsImported") +
                         (preview.dynamic ? " · " + word("dynamicSkipped") + " " + preview.dynamic : "");
                     return;

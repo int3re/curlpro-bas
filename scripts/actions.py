@@ -341,8 +341,12 @@ def generate(folder, profiles, version, core, devices):
         if op == "wssend":
             code.append('if (<%= inWsSendFailOnError %> && !_cpResult.ok) { fail(_cpResult.error); }')
         if op == "request":
+            # FastExecuteScript compiles the continuation after _if into a new
+            # function. A subsequent sync action can hoist its own _cpResult
+            # there. Preserve the request's failure before crossing that boundary.
+            code.append('var _cpRequestFailure = _cpResult.ok ? null : (_cpResult.error || "CurlPro request failed");')
             code.extend(['<% if (!inPreviewOnly) { %>', *handlers.finish(), '<% } %>'])
-            code.append('if (<%= inFail %> && !_cpResult.ok) { fail(_cpResult.error); }')
+            code.append('if (<%= inFail %> && _cpRequestFailure !== null) { fail(_cpRequestFailure); }')
             preview.append("<prop name='Status' is_variable='true' show_if='GetStatus:checked' />")
         elif op in TABS:
             preview.append("<prop name='" + outputs[0][0] + "' is_variable='true' show_if='SaveOutputs:checked' />")

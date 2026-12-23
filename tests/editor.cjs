@@ -405,6 +405,19 @@ for (const action of manifest.actions) {
     runtime._result = () => '{"ok":false,"error":"test","body":""}';
     vm.runInNewContext(hooks, runtime);
     assert.deepEqual(calls, [values.Method.value_string, 200, values.Method.value_string, "test"]);
+      // FastExecuteScript runs the continuation in a new scope. The next
+      // synchronous action may shadow the temporary result after _if.
+      values.Fail.checked = true;
+      vm.runInNewContext(select, editor);
+      const resume = script.replace(/\)!\s*\n/g, ");\n");
+      runtime._if = (condition, fn) => {
+        if (condition) fn();
+        runtime._cpResult = undefined;
+      };
+      runtime._result = () => '{"ok":true,"body":"example","status":200}';
+      vm.runInNewContext(resume, runtime);
+      runtime._result = () => '{"ok":false,"error":"expected request error","body":""}';
+      assert.throws(() => vm.runInNewContext(resume, runtime), /expected request error/);
   }
   console.log("OK", action.name);
 }

@@ -60,7 +60,8 @@ VISIBLE = {
 SECTIONS = {
     "configure": [
         ("Session", "Connection settings", "Настройки соединения", "Proxy Timeout ConnectTimeout"),
-        ("Certificates", "Certificates", "Сертификаты", "CACert"),
+        ("Certificates", "TLS and certificates (mTLS)", "TLS и клиентские сертификаты (mTLS)", "CACert ClientCert ClientKey"),
+        ("Resolver", "DNS and ECH", "DNS и ECH", "PreferredDNS DNSOverHTTPS"),
         ("Extra", "Advanced", "Дополнительно", "Redirects MaxRedirects Limit DefaultHeaders"),
     ],
     "settings": [(group, en, ru, " ".join(row[0] for row in entries))

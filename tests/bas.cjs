@@ -88,6 +88,63 @@ function action(suffix, args={}, check="true", reportName=suffix) {
   block(code,{s:action.name,v:1,uw:"0",d:params});
   result(reportName,check.replace(/@([A-Z]+)/g,"VAR_CURLPRO_$1"));
 }
+const wireOnly = process.env.CURLPRO_FUNDATA_WIRE === "1";
+const echStand = process.env.CURLPRO_BAS_ECH_STAND;
+const full = !wireOnly && !echStand;
+if (echStand) {
+  const stand = JSON.parse(fs.readFileSync(path.join(echStand,"stand.json"),"utf8"));
+  const raw = fs.readFileSync(process.env.CURLPRO_FUNDATA_INPUT,"utf8");
+  const parsed = JSON.parse(raw);
+  const hard = JSON.stringify({...parsed,ech:"hard"});
+  const proof = (host,client,ech=true) => '@STATUS===200 && !@ERROR && (function(p){return ' +
+      'p.sni===' + JSON.stringify(host) + ' && p.ech===' + ech + ' && p.h2 && p.tls13 && !p.resumed && ' +
+      'p.client===' + client + ';})(JSON.parse(@CONTENT))';
+  result("start","true");
+  action("Version",{},'@VERSION === ' + JSON.stringify(manifest.major_version+"."+manifest.minor_version) +
+    ' && @CORE === ' + JSON.stringify(coreVersion));
+  for (const [index,op] of ["Settings","Configure"].entries()) {
+    action("ClientId",{Index:String(10+index)},"true",op+"Client");
+    action("Reset",{ToolMode:"full"},"true",op+"Reset");
+    const configure = (label,preset,extra={}) => action(op,{UseBrowserPreset:true,BrowserPreset:preset,
+        CACert:stand.ca,PreferredDNS:stand.dns,...extra},"true",op+label);
+    const get = (label,host,check) => action("Get",{Url:"https://"+host+":"+stand.port+"/"+op+"/"+label,
+        Fail:false},check,op+label);
+    for (const [size,bytes] of [["44",1312],["65",1952],["87",2592]]) {
+      const host = "ml"+size+".test";
+      configure("Import"+size,raw,{ClientCert:stand["cert"+size],ClientKey:stand["key"+size]});
+      get("Mutual"+size,host,proof(host,bytes));
+    }
+    configure("Hard",hard);
+    get("Retry","retry.test",proof("retry.test",0));
+    get("Missing","missing.test",'@STATUS===0 && /ECH/i.test(@ERROR)');
+    get("Hostname","wrong.test",'@STATUS===0 && /certificate|x509/i.test(@ERROR)');
+    configure("DoH",hard,{PreferredDNS:"",DNSOverHTTPS:stand.doh});
+    get("DoHProof","ml65.test",proof("ml65.test",0));
+    configure("ForeignRoot",hard,{CACert:stand.cert44});
+    get("Untrusted","ml87.test",'@STATUS===0 && /certificate|x509/i.test(@ERROR)');
+    configure("Grease",JSON.stringify({...parsed,ech:"grease"}));
+    get("NoRealECH","ml44.test",proof("ml44.test",0,false));
+  }
+  result("finish","true");
+} else if (wireOnly) {
+  const raw = fs.readFileSync(process.env.CURLPRO_FUNDATA_INPUT,"utf8");
+  result("start","true");
+  action("Version",{},'@VERSION === ' + JSON.stringify(manifest.major_version+"."+manifest.minor_version) +
+    ' && @CORE === ' + JSON.stringify(coreVersion));
+  for (const [index, op] of ["Settings", "Configure"].entries()) {
+    action("ClientId",{Index:String(10 + index)},"true",op+"Client");
+    action("Reset",{ToolMode:"full"},"true",op+"Reset");
+    action(op,{UseBrowserPreset:true,BrowserPreset:raw,CACert:path.join(__dirname,"certs/localhost.crt").replace(/\\/g,"/")},"true",op+"Import");
+    for (const [port,version] of [[18764,"13"],[18765,"12"]]) {
+      for (const phase of ["warm","proof","repeat","reconnect-warm","reconnect-proof"]) {
+        if (phase === "reconnect-warm") action("Reset",{ToolMode:"connections"},"true",op+version+"Reconnect");
+        action("Get",{Url:"https://localhost:"+port+"/"+op+"/"+version+"/"+phase},
+          '@STATUS===200 && !@ERROR',op+version+phase);
+      }
+    }
+  }
+  result("finish","true");
+} else {
 result("start","true");
 action("Version",{},'@VERSION === ' + JSON.stringify(manifest.major_version+"."+manifest.minor_version) +
   ' && @CORE === ' + JSON.stringify(coreVersion) + ' && @COUNT >= 416');
@@ -454,8 +511,9 @@ action("Monitor",{ToolMode:"stop"},'@RESULT===true',"StopMonitor");
 action("Reset",{ToolMode:"full",Target:"all"},"true","ResetAll");
 action("Manage",{ToolMode:"list"},'@RESULT.length>=2',"ClientList");
 result("finish","true");
+}
 lines.push("})!");
-if(tested.size!==manifest.actions.length) throw Error("Coverage incomplete");
+if(full && tested.size!==manifest.actions.length) throw Error("Coverage incomplete");
 const blank = process.argv[3] ? fs.readFileSync(process.argv[3],"utf8") :
   '<?xml version="1.0" encoding="UTF-8"?><BrowserAutomationStudioProject><Script></Script>' +
   '<ModuleInfo><![CDATA[{}]]></ModuleInfo><Modules/><EmbeddedData><![CDATA[[]]]></EmbeddedData>' +
@@ -467,7 +525,7 @@ if(!xml.includes('section_start("Initialize"')) throw Error("Missing Script tag"
 // Read the actual serialized project back as BAS would, including each
 // diagnostic row. Catch missing or inconsistent metadata before publication.
 const blocks = xml.split('section_start("", ').slice(1);
-if (blocks.length !== id - 100 || blocks.length !== 538) throw Error("Unexpected action count");
+if (blocks.length !== id - 100 || (full && blocks.length !== 538)) throw Error("Unexpected action count");
 let reports = 0;
 const covered = new Set();
 for (const block of blocks) {
@@ -489,6 +547,7 @@ for (const block of blocks) {
     covered.add(data.s);
   }
 }
-if (reports !== 267 || covered.size !== manifest.actions.length) throw Error("Incomplete BAS project");
+if (full && (reports !== 267 || covered.size !== manifest.actions.length)) throw Error("Incomplete BAS project");
+if ((echStand && reports !== 39) || (wireOnly && !echStand && reports !== 33)) throw Error("Incomplete TLS checks");
 fs.writeFileSync(target,xml);
 console.log(target,tested.size,"actions",blocks.length,"blocks",reports,"report rows");
